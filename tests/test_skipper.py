@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 import socket
 import struct
@@ -52,7 +53,7 @@ def composite_translucent_button(
 ) -> tuple[np.ndarray, tuple[int, int]]:
     """Overlay template semi-transparently over frame and return expected center."""
     out = frame.copy()
-    tmpl = cv2.imread(str(tmpl_path), cv2.IMREAD_COLOR)
+    tmpl = cv2.imread(str(tmpl_path), cv2.IMREAD_UNCHANGED)
     if scale != 1.0:
         interp = cv2.INTER_AREA if scale < 1.0 else cv2.INTER_CUBIC
         tmpl = cv2.resize(
@@ -65,10 +66,15 @@ def composite_translucent_button(
     x0, y0 = top_left
     roi = out[y0 : y0 + th, x0 : x0 + tw].astype(np.float32)
 
-    # White text/icon stays nearly opaque (~0.95); dark pill background blends with video.
-    luma = tmpl.mean(axis=2, keepdims=True)
-    alpha = np.where(luma > 130.0, 0.95, bg_alpha).astype(np.float32)
-    blended = alpha * tmpl.astype(np.float32) + (1.0 - alpha) * roi
+    if tmpl.ndim == 3 and tmpl.shape[2] == 4:
+        bgr = tmpl[:, :, :3].astype(np.float32)
+        alpha = (tmpl[:, :, 3:4].astype(np.float32)) / 255.0
+    else:
+        bgr = tmpl.astype(np.float32)
+        luma = bgr.mean(axis=2, keepdims=True)
+        alpha = np.where(luma > 130.0, 0.95, bg_alpha).astype(np.float32)
+
+    blended = alpha * bgr + (1.0 - alpha) * roi
     out[y0 : y0 + th, x0 : x0 + tw] = np.clip(blended, 0, 255).astype(np.uint8)
     return out, (x0 + tw // 2, y0 + th // 2)
 
@@ -114,6 +120,40 @@ class SkipButtonDetectorTests(unittest.TestCase):
         frame = make_synthetic_frame(seed=7, bright=True)
         res = self.detector.detect(frame)
         self.assertFalse(res.found)
+
+    def test_templates_have_transparent_rgba_corners(self) -> None:
+        for name in ("skip_uk.png", "skip_en.png"):
+            with self.subTest(template=name):
+                im = cv2.imread(str(ASSETS_DIR / name), cv2.IMREAD_UNCHANGED)
+                self.assertIsNotNone(im)
+                self.assertEqual(im.ndim, 3)
+                self.assertEqual(im.shape[2], 4)
+                alpha = im[:, :, 3]
+                self.assertEqual(
+                    [int(alpha[0, 0]), int(alpha[0, -1]), int(alpha[-1, 0]), int(alpha[-1, -1])],
+                    [0, 0, 0, 0],
+                )
+                self.assertEqual(int(alpha.max()), 255)
+
+    def test_detects_button_over_pure_white_background(self) -> None:
+        white_bg = np.full((720, 1280, 3), 255, dtype=np.uint8)
+        frame, (exp_x, exp_y) = composite_translucent_button(
+            white_bg, ASSETS_DIR / "skip_uk.png", top_left=(900, 540), scale=1.0
+        )
+        res = self.detector.detect(frame)
+        self.assertTrue(res.found)
+        self.assertEqual(res.template, "skip_uk")
+        self.assertGreaterEqual(res.confidence, 0.75)
+        self.assertLessEqual(abs((res.x or 0) - exp_x), 2)
+        self.assertLessEqual(abs((res.y or 0) - exp_y), 2)
+
+    def test_flat_solid_frame_does_not_produce_nan_or_false_positive(self) -> None:
+        for value in (0, 255):
+            with self.subTest(pixel_value=value):
+                solid = np.full((360, 640, 3), value, dtype=np.uint8)
+                res = self.detector.detect(solid)
+                self.assertFalse(res.found)
+                self.assertTrue(math.isfinite(res.confidence))
 
 
 class MDNSPacketTests(unittest.TestCase):
