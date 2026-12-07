@@ -1,0 +1,209 @@
+"""Unit and integration tests for yt_skipper detector, mDNS, and HTTP server."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import socket
+import struct
+import threading
+import unittest
+from urllib.error import HTTPError
+from urllib.request import Request, urlopen
+
+import cv2
+import numpy as np
+
+from yt_skipper.clicker import MouseClicker
+from yt_skipper.detector import SkipButtonDetector
+from yt_skipper.mdns import (
+    MDNSAdvertiser,
+    SERVICE_TYPE_LOCAL,
+    build_mdns_announcement,
+    encode_dns_name,
+    encode_txt_records,
+)
+from yt_skipper.server import SkipperController, create_server
+
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+ASSETS_DIR = REPO_ROOT / "assets"
+
+
+def make_synthetic_frame(seed: int = 42, bright: bool = True) -> np.ndarray:
+    """Create a realistic textured 1280x720 BGR video-like frame."""
+    rng = np.random.default_rng(seed)
+    frame = np.zeros((720, 1280, 3), dtype=np.uint8)
+    x_grad = np.linspace(0, 255 if bright else 90, 1280, dtype=np.uint8)
+    y_grad = np.linspace(20, 210 if bright else 70, 720, dtype=np.uint8)
+    frame[:, :, 0] = x_grad[None, :]
+    frame[:, :, 1] = y_grad[:, None]
+    frame[:, :, 2] = (x_grad[None, :] // 2 + y_grad[:, None] // 2).astype(np.uint8)
+    noise = rng.integers(-18, 19, size=frame.shape, dtype=np.int16)
+    return np.clip(frame.astype(np.int16) + noise, 0, 255).astype(np.uint8)
+
+
+def composite_translucent_button(
+    frame: np.ndarray,
+    tmpl_path: Path,
+    top_left: tuple[int, int],
+    scale: float = 1.0,
+    bg_alpha: float = 0.72,
+) -> tuple[np.ndarray, tuple[int, int]]:
+    """Overlay template semi-transparently over frame and return expected center."""
+    out = frame.copy()
+    tmpl = cv2.imread(str(tmpl_path), cv2.IMREAD_COLOR)
+    if scale != 1.0:
+        interp = cv2.INTER_AREA if scale < 1.0 else cv2.INTER_CUBIC
+        tmpl = cv2.resize(
+            tmpl,
+            (int(round(tmpl.shape[1] * scale)), int(round(tmpl.shape[0] * scale))),
+            interpolation=interp,
+        )
+
+    th, tw = tmpl.shape[:2]
+    x0, y0 = top_left
+    roi = out[y0 : y0 + th, x0 : x0 + tw].astype(np.float32)
+
+    # White text/icon stays nearly opaque (~0.95); dark pill background blends with video.
+    luma = tmpl.mean(axis=2, keepdims=True)
+    alpha = np.where(luma > 130.0, 0.95, bg_alpha).astype(np.float32)
+    blended = alpha * tmpl.astype(np.float32) + (1.0 - alpha) * roi
+    out[y0 : y0 + th, x0 : x0 + tw] = np.clip(blended, 0, 255).astype(np.uint8)
+    return out, (x0 + tw // 2, y0 + th // 2)
+
+
+class _StubCapturer:
+    """Deterministic ScreenCapturer stand-in for HTTP server tests."""
+
+    def __init__(self, frame: np.ndarray) -> None:
+        self.frame = frame
+        self.active_backend = "stub"
+
+    def capture(self) -> np.ndarray:
+        return self.frame
+
+
+class SkipButtonDetectorTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.detector = SkipButtonDetector(templates_dir=ASSETS_DIR, threshold=0.75)
+
+    def test_detects_ukrainian_and_english_across_scales_and_backgrounds(self) -> None:
+        cases = [
+            ("skip_uk.png", 1.0, True, (980, 580)),
+            ("skip_uk.png", 1.25, False, (920, 560)),
+            ("skip_en.png", 0.8, True, (1040, 600)),
+            ("skip_en.png", 1.0, False, (1010, 575)),
+        ]
+        for filename, scale, bright, top_left in cases:
+            with self.subTest(filename=filename, scale=scale, bright=bright):
+                base = make_synthetic_frame(seed=int(scale * 100), bright=bright)
+                frame, (exp_x, exp_y) = composite_translucent_button(
+                    base, ASSETS_DIR / filename, top_left=top_left, scale=scale
+                )
+                res = self.detector.detect(frame)
+                self.assertTrue(res.found, f"Expected match for {filename} at scale {scale}")
+                self.assertEqual(res.template, Path(filename).stem)
+                self.assertGreaterEqual(res.confidence, 0.75)
+                self.assertIsNotNone(res.x)
+                self.assertIsNotNone(res.y)
+                self.assertLessEqual(abs((res.x or 0) - exp_x), 4)
+                self.assertLessEqual(abs((res.y or 0) - exp_y), 4)
+
+    def test_returns_not_found_on_blank_video_frame(self) -> None:
+        frame = make_synthetic_frame(seed=7, bright=True)
+        res = self.detector.detect(frame)
+        self.assertFalse(res.found)
+
+
+class MDNSPacketTests(unittest.TestCase):
+    def test_encode_dns_name_and_txt(self) -> None:
+        encoded = encode_dns_name(SERVICE_TYPE_LOCAL)
+        self.assertEqual(encoded, b"\x08_yt-skip\x04_tcp\x05local\x00")
+
+        txt = encode_txt_records({"path": "/skip"})
+        self.assertEqual(txt, b"\x0apath=/skip")
+
+    def test_build_mdns_announcement_wire_layout(self) -> None:
+        pkt = build_mdns_announcement(
+            service_name="laptop-yt",
+            service_type="_yt-skip._tcp",
+            hostname="fedora-box",
+            ip_address="192.168.1.42",
+            port=8765,
+            txt={"path": "/skip", "transport": "http"},
+        )
+        txid, flags, qdcount, ancount, nscount, arcount = struct.unpack("!HHHHHH", pkt[:12])
+        self.assertEqual(txid, 0)
+        self.assertEqual(flags, 0x8400)
+        self.assertEqual((qdcount, nscount, arcount), (0, 0, 0))
+        self.assertEqual(ancount, 4)
+        self.assertIn(b"laptop-yt", pkt)
+        self.assertIn(b"_yt-skip", pkt)
+        self.assertIn(b"path=/skip", pkt)
+        self.assertIn(struct.pack("!H", 8765), pkt)
+        self.assertIn(socket.inet_aton("192.168.1.42"), pkt)
+
+
+class HTTPServerTests(unittest.TestCase):
+    def test_health_status_and_skip_endpoints(self) -> None:
+        frame, (exp_x, exp_y) = composite_translucent_button(
+            make_synthetic_frame(seed=99, bright=True),
+            ASSETS_DIR / "skip_uk.png",
+            top_left=(950, 560),
+            scale=1.0,
+        )
+        stub_capturer = _StubCapturer(frame)
+        detector = SkipButtonDetector(templates_dir=ASSETS_DIR, threshold=0.75)
+        clicker = MouseClicker(dry_run=True)
+        mdns = MDNSAdvertiser(
+            service_name="test-skipper",
+            port=8765,
+            backend="none",
+            ip_address="127.0.0.1",
+        )
+        ctrl = SkipperController(
+            detector=detector,
+            capturer=stub_capturer,  # type: ignore[arg-type]
+            clicker=clicker,
+            mdns=mdns,
+        )
+        srv = create_server("127.0.0.1", 0, controller=ctrl, quiet=True)
+        port = srv.server_port
+        thread = threading.Thread(target=srv.serve_forever, daemon=True)
+        thread.start()
+
+        try:
+            with urlopen(f"http://127.0.0.1:{port}/health", timeout=3) as resp:
+                self.assertEqual(resp.status, 200)
+                self.assertEqual(json.loads(resp.read()), {"status": "ok"})
+
+            with urlopen(f"http://127.0.0.1:{port}/status", timeout=3) as resp:
+                self.assertEqual(resp.status, 200)
+                status = json.loads(resp.read())
+                self.assertIn("skip_uk", status["templates"])
+                self.assertEqual(status["mdns"]["service_name"], "test-skipper")
+
+            req = Request(f"http://127.0.0.1:{port}/skip", method="POST", data=b"")
+            with urlopen(req, timeout=3) as resp:
+                self.assertEqual(resp.status, 200)
+                body = json.loads(resp.read())
+                self.assertTrue(body["ok"])
+                self.assertTrue(body["dry_run"])
+                self.assertLessEqual(abs(body["detection"]["x"] - exp_x), 4)
+                self.assertLessEqual(abs(body["detection"]["y"] - exp_y), 4)
+
+            stub_capturer.frame = make_synthetic_frame(seed=100, bright=False)
+            req_miss = Request(f"http://127.0.0.1:{port}/skip", method="POST", data=b"")
+            with self.assertRaises(HTTPError) as ctx:
+                urlopen(req_miss, timeout=3)
+            self.assertEqual(ctx.exception.code, 404)
+            ctx.exception.close()
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            thread.join(timeout=2)
+
+
+if __name__ == "__main__":
+    unittest.main()
