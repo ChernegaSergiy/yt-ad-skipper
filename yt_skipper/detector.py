@@ -46,15 +46,6 @@ def _to_grayscale(frame: np.ndarray) -> np.ndarray:
     return cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
 
 
-def _crop_inset(gray: np.ndarray, inset: int) -> tuple[np.ndarray, int]:
-    """Trim rounded outer pill border pixels so video corners don't hurt matching."""
-    h, w = gray.shape[:2]
-    safe_inset = min(max(inset, 0), max(0, (h - 8) // 2), max(0, (w - 8) // 2))
-    if safe_inset == 0:
-        return gray, 0
-    return gray[safe_inset : h - safe_inset, safe_inset : w - safe_inset], safe_inset
-
-
 class SkipButtonDetector:
     """Multi-scale OpenCV template matcher across one or more PNG button templates."""
 
@@ -63,33 +54,38 @@ class SkipButtonDetector:
         templates_dir: Path | str = Path("assets"),
         threshold: float = 0.75,
         scales: tuple[float, ...] = DEFAULT_SCALES,
-        inset: int = 4,
     ) -> None:
         self.templates_dir = Path(templates_dir)
         self.threshold = float(threshold)
         self.scales = tuple(scales)
-        self.inset = int(inset)
-        self._templates = self._load_templates(self.templates_dir, self.inset)
+        self._templates = self._load_templates(self.templates_dir)
 
     @property
     def template_names(self) -> list[str]:
         """Return loaded template identifiers."""
-        return [name for name, _, _, _ in self._templates]
+        return [name for name, _, _ in self._templates]
 
     @staticmethod
     def _load_templates(
-        templates_dir: Path, inset: int
-    ) -> list[tuple[str, np.ndarray, tuple[int, int], int]]:
+        templates_dir: Path,
+    ) -> list[tuple[str, np.ndarray, np.ndarray | None]]:
         if not templates_dir.is_dir():
             raise FileNotFoundError(f"Templates directory not found: {templates_dir}")
 
-        loaded: list[tuple[str, np.ndarray, tuple[int, int], int]] = []
+        loaded: list[tuple[str, np.ndarray, np.ndarray | None]] = []
         for path in sorted(templates_dir.glob("*.png")):
-            raw = cv2.imread(str(path), cv2.IMREAD_GRAYSCALE)
+            raw = cv2.imread(str(path), cv2.IMREAD_UNCHANGED)
             if raw is None:
                 continue
-            trimmed, used_inset = _crop_inset(raw, inset)
-            loaded.append((path.stem, trimmed, (raw.shape[1], raw.shape[0]), used_inset))
+            if raw.ndim == 3 and raw.shape[2] == 4:
+                gray_tmpl = cv2.cvtColor(raw[:, :, :3], cv2.COLOR_BGR2GRAY)
+                mask: np.ndarray | None = np.where(raw[:, :, 3] >= 128, 255, 0).astype(np.uint8)
+                if mask.max() == 0:
+                    mask = None
+            else:
+                gray_tmpl = _to_grayscale(raw)
+                mask = None
+            loaded.append((path.stem, gray_tmpl, mask))
 
         if not loaded:
             raise FileNotFoundError(f"No readable PNG templates found in {templates_dir}")
@@ -106,7 +102,7 @@ class SkipButtonDetector:
         best_conf = -1.0
         best_match: tuple[str, float, tuple[int, int], tuple[int, int, int, int]] | None = None
 
-        for name, tmpl, (orig_w, orig_h), used_inset in self._templates:
+        for name, tmpl, mask in self._templates:
             th, tw = tmpl.shape[:2]
             for scale in self.scales:
                 sw = max(8, int(round(tw * scale)))
@@ -117,14 +113,23 @@ class SkipButtonDetector:
                 interp = cv2.INTER_AREA if scale < 1.0 else cv2.INTER_CUBIC
                 scaled = tmpl if scale == 1.0 else cv2.resize(tmpl, (sw, sh), interpolation=interp)
 
-                res = cv2.matchTemplate(gray, scaled, cv2.TM_CCOEFF_NORMED)
+                if mask is not None:
+                    scaled_mask = (
+                        mask
+                        if scale == 1.0
+                        else cv2.resize(mask, (sw, sh), interpolation=cv2.INTER_NEAREST)
+                    )
+                    res = cv2.matchTemplate(
+                        gray, scaled, cv2.TM_CCOEFF_NORMED, mask=scaled_mask
+                    )
+                else:
+                    res = cv2.matchTemplate(gray, scaled, cv2.TM_CCOEFF_NORMED)
+
+                res = np.nan_to_num(res, nan=-1.0, posinf=-1.0, neginf=-1.0)
                 _, max_val, _, max_loc = cv2.minMaxLoc(res)
                 if max_val > best_conf:
                     best_conf = float(max_val)
-                    pad = int(round(used_inset * scale))
-                    full_w = int(round(orig_w * scale))
-                    full_h = int(round(orig_h * scale))
-                    bbox = (max(0, max_loc[0] - pad), max(0, max_loc[1] - pad), full_w, full_h)
+                    bbox = (max_loc[0], max_loc[1], sw, sh)
                     center = (max_loc[0] + sw // 2, max_loc[1] + sh // 2)
                     best_match = (name, scale, center, bbox)
 
