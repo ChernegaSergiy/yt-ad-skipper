@@ -1,4 +1,4 @@
-opencv-python>=4.8.0
+opencv-python>=5.1.0.95
 numpy>=1.24.0
 Pillow>=10.0.0
 
