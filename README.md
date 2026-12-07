@@ -6,7 +6,7 @@
 
 ## Архітектура
 
-1. **`tools/capture_templates.py`** — рендерить чисті шаблони кнопки `.ytp-skip-ad-button` без відеофону через headless Google Chrome (або Firefox) і зберігає обрізані PNG у `assets/`:
+1. **`tools/capture_templates.py`** — відкриває реальний `youtube.com` через Chrome DevTools Protocol (CDP), знаходить живу рекламу з кнопкою `.ytp-skip-ad-button`, приховує шар `<video>` і вирізає справжній PNG-шаблон кнопки для локалей `uk` і `en` (без імітації HTML/CSS):
    - `assets/skip_uk.png` («Пропустити»)
    - `assets/skip_en.png` («Skip»)
 2. **`yt_skipper/detector.py`** — багатомасштабний OpenCV-детектор (`0.7x`–`1.4x`), який обрізає закруглені краї шаблону та шукає кнопку незалежно від повноекранного/віконного режиму.
@@ -35,10 +35,10 @@ python3 main.py --once-image assets/skip_uk.png --dry-run
 avahi-browse -rt _yt-skip._tcp
 ```
 
-Повторна генерація шаблонів кнопок через headless-браузер:
+Повторне захоплення шаблонів із живої реклами на YouTube (CDP):
 
 ```bash
-python3 tools/capture_templates.py --out-dir assets
+python3 tools/capture_templates.py --lang all --out-dir assets
 ```
 
 ## HTTP API
