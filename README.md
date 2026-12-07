@@ -1,41 +1,41 @@
 # yt-ad-skipper
 
-Демон для ПК (Linux), який знаходить кнопку «Пропустити» / «Skip» на YouTube за допомогою OpenCV (`TM_CCOEFF_NORMED` у кількох масштабах) і рекламує локальний HTTP-сервер керування через **mDNS / DNS-SD** (`_yt-skip._tcp.local.`).
+A Linux desktop daemon that locates the YouTube "Пропустити" / "Skip" button using OpenCV (`TM_CCOEFF_NORMED` across multiple scales) and advertises a local HTTP control server over **mDNS / DNS-SD** (`_yt-skip._tcp.local.`).
 
-> Клієнт (пульт) на Android у цьому репозиторії ще не доданий — реалізована лише серверна частина для ПК із mDNS-транспортом.
+> The Android remote client is not included in this repository yet — only the PC server daemon with mDNS transport is implemented.
 
-## Архітектура
+## Architecture
 
-1. **`tools/capture_templates.py`** — відкриває реальний `youtube.com` через Chrome DevTools Protocol (CDP), знаходить живу рекламу з кнопкою `.ytp-skip-ad-button`, приховує шар `<video>` і вирізає справжній PNG-шаблон кнопки для локалей `uk` і `en` (без імітації HTML/CSS):
-   - `assets/skip_uk.png` («Пропустити»)
-   - `assets/skip_en.png` («Skip»)
-2. **`yt_skipper/detector.py`** — багатомасштабний OpenCV-детектор (`0.7x`–`1.4x`), який обрізає закруглені краї шаблону та шукає кнопку незалежно від повноекранного/віконного режиму.
-3. **`yt_skipper/capture.py`** — захоплення екрана (`gnome-dbus`, `grim`, `gnome-screenshot`, `mss`, `PIL` або `--once-image` для тестування на файлі).
-4. **`yt_skipper/clicker.py`** — клік мишкою по знайдених координатах (`ydotool` / `dotool` на Wayland, `xdotool` / `pyautogui` на X11, або `--dry-run`).
-5. **`yt_skipper/mdns.py`** — публікація DNS-SD сервісу `_yt-skip._tcp.local.` через `avahi-publish-service`, `zeroconf` або вбудований UDP multicast (`224.0.0.251:5353`) відповідач на чистому Python.
-6. **`yt_skipper/server.py` + `main.py`** — HTTP JSON API поверх стандартної бібліотеки Python (`ThreadingHTTPServer`).
+1. **`tools/capture_templates.py`** — opens live `youtube.com` via Chrome DevTools Protocol (CDP), waits for an active ad with `.ytp-skip-ad-button`, hides the `<video>` layer, and captures authentic PNG templates for `uk` and `en` locales (without HTML/CSS imitation):
+   - `assets/skip_uk.png` ("Пропустити")
+   - `assets/skip_en.png` ("Skip")
+2. **`yt_skipper/detector.py`** — multi-scale OpenCV detector (`0.7x`–`1.4x`) that trims rounded outer pill edges and locates the button regardless of fullscreen or windowed sizing.
+3. **`yt_skipper/capture.py`** — screen capture backends (`gnome-dbus`, `grim`, `gnome-screenshot`, `mss`, `PIL`, or `--once-image` for file-based testing).
+4. **`yt_skipper/clicker.py`** — mouse click automation at detected coordinates (`ydotool` / `dotool` on Wayland, `xdotool` / `pyautogui` on X11, or `--dry-run`).
+5. **`yt_skipper/mdns.py`** — DNS-SD service advertisement for `_yt-skip._tcp.local.` using `avahi-publish-service`, `zeroconf`, or a built-in pure-Python UDP multicast (`224.0.0.251:5353`) responder.
+6. **`yt_skipper/server.py` + `main.py`** — HTTP JSON API built on Python's standard library (`ThreadingHTTPServer`).
 
-## Швидкий старт
+## Quick Start
 
-Запуск демона (рекламує `_yt-skip._tcp` у локальній мережі на порту `8765`):
+Start the daemon (advertises `_yt-skip._tcp` on the LAN on port `8765`):
 
 ```bash
 python3 main.py --dry-run
 ```
 
-Перевірка пошуку на окремому зображенні:
+Test detection against a single image file:
 
 ```bash
 python3 main.py --once-image assets/skip_uk.png --dry-run
 ```
 
-Перевірка видимості сервісу в локальній мережі (Linux / Avahi):
+Verify local mDNS service discovery (Linux / Avahi):
 
 ```bash
 avahi-browse -rt _yt-skip._tcp
 ```
 
-Повторне захоплення шаблонів із живої реклами на YouTube (CDP):
+Re-capture button templates from live YouTube ads (CDP):
 
 ```bash
 python3 tools/capture_templates.py --lang all --out-dir assets
@@ -43,19 +43,19 @@ python3 tools/capture_templates.py --lang all --out-dir assets
 
 ## HTTP API
 
-| Метод і шлях | Опис |
+| Method & Path | Description |
 | :--- | :--- |
-| `GET /` | Метадані сервісу та mDNS |
-| `GET /health` | Перевірка стану (`{"status": "ok"}`) |
-| `GET /status` | Активні бекенди, шаблони, стан mDNS та останнє виявлення |
-| `POST /skip` | Зробити знімок екрана, знайти кнопку через OpenCV і клікнути |
+| `GET /` | Service and mDNS metadata |
+| `GET /health` | Health check (`{"status": "ok"}`) |
+| `GET /status` | Active backends, loaded templates, mDNS state, and last detection |
+| `POST /skip` | Capture screen, detect the Skip button via OpenCV, and click it |
 
-## Нотатки для Fedora / Wayland
+## Fedora / Wayland Notes
 
-- Для публікації mDNS без додаткових пакетів використовується системний `avahi-publish-service` (або вбудований UDP mDNS-відповідач).
-- Для реального кліку на Wayland встановіть `ydotool` або `dotool` (або запустіть із `--dry-run` для тестування розпізнавання).
+- System `avahi-publish-service` (or the built-in UDP mDNS responder) is used to advertise mDNS with no extra third-party packages required.
+- For real mouse clicks on Wayland, install `ydotool` or `dotool` (or pass `--dry-run` to test detection only).
 
-## Тести
+## Tests
 
 ```bash
 python3 -m unittest discover -s tests -v
