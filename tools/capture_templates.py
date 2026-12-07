@@ -1,208 +1,434 @@
 #!/usr/bin/env python3
-"""Render and crop clean YouTube Skip button templates via a headless browser."""
+"""Capture real YouTube Skip button templates from live youtube.com via Chrome CDP."""
 
 from __future__ import annotations
 
 import argparse
+import base64
+import json
+import os
 from pathlib import Path
 import shutil
+import socket
+import struct
 import subprocess
 import tempfile
-from urllib.parse import quote
+import time
+import urllib.parse
+import urllib.request
 
-import numpy as np
-from PIL import Image
 
-
-BUTTON_SPECS: tuple[tuple[str, str], ...] = (
-    ("skip_uk.png", "Пропустити"),
-    ("skip_en.png", "Skip"),
+VIDEO_IDS: tuple[str, ...] = (
+    "kJQP7kiw5Fk",
+    "0e3GPea1Tyg",
+    "9bZkp7q19f0",
+    "JGwWNGJdvx8",
+    "YQHsXMglC9A",
+    "fJ9rUzIMcZQ",
+    "RgKAFK5djSk",
+    "OPf0YbXqDm0",
+    "CevxZvSJLk8",
+    "60ItHLz5WEA",
+    "e-ORhEE9VVg",
+    "hT_nvWreIhg",
+    "kffacxfA7G4",
+    "SlPhMPnQ58k",
 )
 
-BG_RGB = (32, 32, 32)  # #202020 neutral backdrop without video noise
+LANG_CONFIG: dict[str, dict[str, str]] = {
+    "uk": {
+        "filename": "skip_uk.png",
+        "chrome_lang": "uk",
+        "hl": "uk",
+        "gl": "UA",
+        "expected": "пропустити",
+    },
+    "en": {
+        "filename": "skip_en.png",
+        "chrome_lang": "en-US",
+        "hl": "en",
+        "gl": "US",
+        "expected": "skip",
+    },
+}
+
+SKIP_BUTTON_SELECTOR = (
+    ".ytp-skip-ad-button, .ytp-ad-skip-button-modern, .ytp-ad-skip-button"
+)
+
+PROBE_JS = f"""(() => {{
+    const player = document.querySelector("#movie_player");
+    const video = document.querySelector("video");
+    const skip = document.querySelector("{SKIP_BUTTON_SELECTOR}");
+    const preview = document.querySelector(".ytp-preview-ad, .ytp-ad-preview-container, .ytp-skip-ad");
+    let skipInfo = null;
+    if (skip) {{
+        const st = getComputedStyle(skip);
+        const r = skip.getBoundingClientRect();
+        skipInfo = {{
+            text: (skip.innerText || "").trim(),
+            display: st.display,
+            visibility: st.visibility,
+            opacity: parseFloat(st.opacity || "0"),
+            rect: {{ x: r.x, y: r.y, width: r.width, height: r.height }}
+        }};
+    }}
+    return JSON.stringify({{
+        url: location.href,
+        adShowing: !!(player && player.classList.contains("ad-showing")),
+        currentTime: video ? video.currentTime : null,
+        duration: video && Number.isFinite(video.duration) ? video.duration : null,
+        hasPreview: !!preview,
+        skip: skipInfo
+    }});
+}})()"""
 
 
-def build_template_html(label: str) -> str:
-    """Build minimal HTML matching YouTube's modern .ytp-skip-ad-button pill."""
-    escaped = (
-        label.replace("&", "&amp;")
-        .replace("<", "&lt;")
-        .replace(">", "&gt;")
-    )
-    return f"""<!DOCTYPE html>
-<html lang="uk">
-<head>
-<meta charset="utf-8">
-<style>
-  * {{
-    box-sizing: border-box;
-    margin: 0;
-    padding: 0;
-  }}
-  html, body {{
-    width: 420px;
-    height: 160px;
-    background: #202020;
-    overflow: hidden;
-  }}
-  .stage {{
-    position: relative;
-    width: 420px;
-    height: 160px;
-    background: #202020;
-  }}
-  .ytp-skip-ad-button {{
-    position: absolute;
-    top: 40px;
-    left: 40px;
-    height: 40px;
-    padding: 0 14px 0 18px;
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    background: rgba(0, 0, 0, 0.72);
-    border: 1px solid rgba(255, 255, 255, 0.28);
-    border-radius: 24px;
-    color: #ffffff;
-    font-family: Roboto, "Noto Sans", Arial, sans-serif;
-    font-size: 16px;
-    font-weight: 500;
-    line-height: 1;
-    letter-spacing: 0.2px;
-    white-space: nowrap;
-  }}
-  .ytp-skip-ad-button svg {{
-    width: 22px;
-    height: 22px;
-    display: block;
-    fill: #ffffff;
-    flex-shrink: 0;
-  }}
-</style>
-</head>
-<body>
-  <div class="stage">
-    <button class="ytp-skip-ad-button" type="button">
-      <span>{escaped}</span>
-      <svg viewBox="0 0 24 24" aria-hidden="true">
-        <path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"></path>
-      </svg>
-    </button>
-  </div>
-</body>
-</html>
-"""
+class CDPClient:
+    """Minimal pure-stdlib Chrome DevTools Protocol WebSocket client."""
 
-
-def _resolve_browsers(choice: str) -> list[tuple[str, str]]:
-    """Return available headless browsers in preferred execution order."""
-    chrome = shutil.which("google-chrome") or shutil.which("chromium")
-    firefox = shutil.which("firefox")
-    candidates: list[tuple[str, str]] = []
-    if choice in ("auto", "chrome") and chrome:
-        candidates.append(("chrome", chrome))
-    if choice in ("auto", "firefox") and firefox:
-        candidates.append(("firefox", firefox))
-    if not candidates:
-        raise RuntimeError(
-            "No supported headless browser found (expected google-chrome or firefox)."
+    def __init__(self, ws_url: str, timeout: float = 15.0) -> None:
+        parsed = urllib.parse.urlparse(ws_url)
+        if not parsed.hostname or not parsed.port:
+            raise ValueError(f"Invalid CDP WebSocket URL: {ws_url}")
+        self._sock = socket.create_connection((parsed.hostname, parsed.port), timeout=timeout)
+        key = base64.b64encode(os.urandom(16)).decode("ascii")
+        handshake = (
+            f"GET {parsed.path} HTTP/1.1\r\n"
+            f"Host: {parsed.hostname}:{parsed.port}\r\n"
+            f"Upgrade: websocket\r\n"
+            f"Connection: Upgrade\r\n"
+            f"Sec-WebSocket-Key: {key}\r\n"
+            f"Sec-WebSocket-Version: 13\r\n\r\n"
         )
-    return candidates
+        self._sock.sendall(handshake.encode("ascii"))
+        buf = b""
+        while b"\r\n\r\n" not in buf:
+            chunk = self._sock.recv(4096)
+            if not chunk:
+                raise EOFError("WebSocket handshake closed unexpectedly")
+            buf += chunk
+        self._buf = buf.split(b"\r\n\r\n", 1)[1]
+        self._msg_id = 0
+
+    def _read_exact(self, size: int) -> bytes:
+        while len(self._buf) < size:
+            chunk = self._sock.recv(65536)
+            if not chunk:
+                raise EOFError("CDP WebSocket connection closed")
+            self._buf += chunk
+        out, self._buf = self._buf[:size], self._buf[size:]
+        return out
+
+    def _read_frame(self) -> tuple[int, bytes]:
+        chunks: list[bytes] = []
+        first_opcode = 0
+        while True:
+            b1, b2 = self._read_exact(2)
+            fin = (b1 & 0x80) != 0
+            opcode = b1 & 0x0F
+            if opcode != 0:
+                first_opcode = opcode
+            length = b2 & 0x7F
+            if length == 126:
+                length = struct.unpack("!H", self._read_exact(2))[0]
+            elif length == 127:
+                length = struct.unpack("!Q", self._read_exact(8))[0]
+            if (b2 & 0x80) != 0:
+                mask = self._read_exact(4)
+                raw = bytearray(self._read_exact(length))
+                for i in range(length):
+                    raw[i] ^= mask[i % 4]
+                payload = bytes(raw)
+            else:
+                payload = self._read_exact(length)
+            chunks.append(payload)
+            if fin:
+                return first_opcode, b"".join(chunks)
+
+    def send(self, method: str, params: dict[str, object] | None = None) -> dict[str, object]:
+        self._msg_id += 1
+        target_id = self._msg_id
+        body = json.dumps({"id": target_id, "method": method, "params": params or {}}).encode("utf-8")
+
+        header = bytearray([0x81])
+        length = len(body)
+        if length < 126:
+            header.append(0x80 | length)
+        elif length < 65536:
+            header.append(0x80 | 126)
+            header.extend(struct.pack("!H", length))
+        else:
+            header.append(0x80 | 127)
+            header.extend(struct.pack("!Q", length))
+        mask = os.urandom(4)
+        header.extend(mask)
+        masked = bytes(b ^ mask[i % 4] for i, b in enumerate(body))
+        self._sock.sendall(bytes(header) + masked)
+
+        while True:
+            opcode, payload = self._read_frame()
+            if opcode == 8:
+                raise EOFError("CDP target closed WebSocket")
+            if opcode == 9:  # Ping -> Pong
+                continue
+            if opcode == 1:
+                data = json.loads(payload.decode("utf-8"))
+                if data.get("id") == target_id:
+                    if "error" in data:
+                        raise RuntimeError(f"CDP {method} failed: {data['error']}")
+                    return data
+
+    def evaluate(self, expression: str, await_promise: bool = False) -> object:
+        res = self.send(
+            "Runtime.evaluate",
+            {
+                "expression": expression,
+                "returnByValue": True,
+                "awaitPromise": await_promise,
+            },
+        )
+        return res.get("result", {}).get("result", {}).get("value")
+
+    def close(self) -> None:
+        try:
+            self._sock.close()
+        except OSError:
+            pass
 
 
-def _run_screenshot(kind: str, binary: str, html_path: Path, png_path: Path) -> bool:
-    """Invoke browser headless screenshot and return True if PNG was written."""
-    file_url = f"file://{quote(str(html_path.resolve()))}"
-    if kind == "chrome":
-        cmd = [
-            binary,
+def _find_free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def _wait_for_cdp_ws(port: int, timeout: float = 15.0) -> str:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=1) as resp:
+                pages = json.loads(resp.read().decode("utf-8"))
+                for page in pages:
+                    if page.get("type") == "page" and page.get("webSocketDebuggerUrl"):
+                        return str(page["webSocketDebuggerUrl"])
+        except Exception:
+            time.sleep(0.25)
+    raise RuntimeError("Timed out waiting for Chrome DevTools Protocol endpoint")
+
+
+def _is_skip_ready(probe: dict[str, object], expected_substr: str) -> bool:
+    skip = probe.get("skip")
+    if not isinstance(skip, dict):
+        return False
+    rect = skip.get("rect")
+    if not isinstance(rect, dict):
+        return False
+    text = str(skip.get("text") or "").lower()
+    display = str(skip.get("display") or "none")
+    visibility = str(skip.get("visibility") or "hidden")
+    opacity = float(skip.get("opacity") or 0.0)
+    return (
+        float(rect.get("width", 0.0)) > 20.0
+        and float(rect.get("height", 0.0)) > 15.0
+        and display != "none"
+        and visibility != "hidden"
+        and opacity > 0.5
+        and expected_substr in text
+    )
+
+
+def capture_live_template(
+    lang: str,
+    out_dir: Path,
+    timeout: float = 90.0,
+    save_full_frame_dir: Path | None = None,
+) -> tuple[Path, tuple[int, int], str, str]:
+    """Launch Chrome on youtube.com and capture a live Skip Ad button PNG."""
+    cfg = LANG_CONFIG[lang]
+    chrome = shutil.which("google-chrome") or shutil.which("chromium")
+    if not chrome:
+        raise RuntimeError("google-chrome binary not found in PATH")
+
+    port = _find_free_port()
+    profile_dir = tempfile.mkdtemp(prefix=f"yt_skip_cdp_{lang}_")
+    proc = subprocess.Popen(
+        [
+            chrome,
             "--headless=new",
             "--disable-gpu",
             "--no-sandbox",
-            "--hide-scrollbars",
+            f"--remote-debugging-port={port}",
+            f"--user-data-dir={profile_dir}",
+            "--window-size=1280,720",
             "--force-device-scale-factor=1",
-            "--window-size=420,160",
-            f"--screenshot={png_path}",
-            file_url,
-        ]
-    else:
-        cmd = [
-            binary,
-            "--headless",
-            "--window-size",
-            "420,160",
-            "--screenshot",
-            str(png_path),
-            file_url,
-        ]
-    proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
-    return proc.returncode == 0 and png_path.is_file() and png_path.stat().st_size > 0
+            "--mute-audio",
+            "--autoplay-policy=no-user-gesture-required",
+            f"--lang={cfg['chrome_lang']}",
+            "--no-first-run",
+            "--no-default-browser-check",
+            "about:blank",
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
 
+    cdp: CDPClient | None = None
+    try:
+        ws_url = _wait_for_cdp_ws(port)
+        cdp = CDPClient(ws_url, timeout=20.0)
+        cdp.send("Page.enable")
+        cdp.send("Network.enable")
+        cdp.send(
+            "Network.setCookie",
+            {
+                "name": "PREF",
+                "value": f"hl={cfg['hl']}&gl={cfg['gl']}",
+                "domain": ".youtube.com",
+                "path": "/",
+                "secure": True,
+            },
+        )
+        cdp.send(
+            "Emulation.setDeviceMetricsOverride",
+            {"width": 1280, "height": 720, "deviceScaleFactor": 1, "mobile": False},
+        )
 
-def crop_button_image(raw_png: Path, out_png: Path) -> tuple[int, int]:
-    """Crop screenshot tightly around non-background pixels and save PNG."""
-    with Image.open(raw_png) as img:
-        rgb = img.convert("RGB")
-        arr = np.asarray(rgb, dtype=np.int16)
-        bg = np.array(BG_RGB, dtype=np.int16)
-        mask = np.any(np.abs(arr - bg) > 4, axis=2)
-        ys, xs = np.where(mask)
-        if xs.size == 0 or ys.size == 0:
-            raise RuntimeError(f"Rendered button not found inside {raw_png}")
-        box = (int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1)
-        cropped = rgb.crop(box)
-        out_png.parent.mkdir(parents=True, exist_ok=True)
-        cropped.save(out_png, format="PNG")
-        return cropped.size
+        deadline = time.monotonic() + timeout
+        vid_idx = 0
+        while time.monotonic() < deadline:
+            vid = VIDEO_IDS[vid_idx % len(VIDEO_IDS)]
+            vid_idx += 1
+            watch_url = f"https://www.youtube.com/watch?v={vid}&hl={cfg['hl']}&persist_hl=1"
+            cdp.send("Page.navigate", {"url": watch_url})
+            time.sleep(3.5)
 
+            raw_probe = cdp.evaluate(PROBE_JS)
+            if not raw_probe:
+                continue
+            probe = json.loads(str(raw_probe))
+            if not probe.get("adShowing"):
+                continue
 
-def capture_all(out_dir: Path, browser: str = "auto") -> list[tuple[Path, tuple[int, int], str]]:
-    """Capture all configured YouTube Skip button templates."""
-    browsers = _resolve_browsers(browser)
-    results: list[tuple[Path, tuple[int, int], str]] = []
+            dur = probe.get("duration")
+            has_preview = bool(probe.get("hasPreview"))
+            if dur is not None and float(dur) < 9.5 and not has_preview and not probe.get("skip"):
+                continue
 
-    with tempfile.TemporaryDirectory(prefix="yt_skip_tpl_") as tmp_str:
-        tmp_dir = Path(tmp_str)
-        for filename, label in BUTTON_SPECS:
-            html_path = tmp_dir / f"{Path(filename).stem}.html"
-            raw_png = tmp_dir / f"{Path(filename).stem}_raw.png"
-            html_path.write_text(build_template_html(label), encoding="utf-8")
+            ad_wait_end = min(deadline, time.monotonic() + 12.0)
+            while time.monotonic() < ad_wait_end:
+                if _is_skip_ready(probe, cfg["expected"]):
+                    cdp.evaluate(
+                        "(() => { const v = document.querySelector('video'); if (v) v.pause(); })()"
+                    )
+                    if save_full_frame_dir is not None:
+                        save_full_frame_dir.mkdir(parents=True, exist_ok=True)
+                        full_shot = cdp.send("Page.captureScreenshot", {"format": "png"})
+                        full_b64 = str(full_shot["result"]["data"])
+                        (save_full_frame_dir / f"full_{lang}.png").write_bytes(
+                            base64.b64decode(full_b64)
+                        )
 
-            used_browser: str | None = None
-            for kind, binary in browsers:
-                if raw_png.exists():
-                    raw_png.unlink()
-                if _run_screenshot(kind, binary, html_path, raw_png):
-                    used_browser = kind
+                    rect_json = cdp.evaluate(
+                        f"""new Promise((resolve) => {{
+                            const v = document.querySelector("video");
+                            const player = document.querySelector("#movie_player");
+                            if (v) v.style.visibility = "hidden";
+                            if (player) player.style.background = "#202020";
+                            requestAnimationFrame(() => requestAnimationFrame(() => {{
+                                const btn = document.querySelector("{SKIP_BUTTON_SELECTOR}");
+                                const r = btn.getBoundingClientRect();
+                                resolve(JSON.stringify({{
+                                    x: r.x,
+                                    y: r.y,
+                                    width: r.width,
+                                    height: r.height,
+                                    text: (btn.innerText || "").trim(),
+                                    url: location.href
+                                }}));
+                            }}));
+                        }})""",
+                        await_promise=True,
+                    )
+                    meta = json.loads(str(rect_json))
+                    shot = cdp.send(
+                        "Page.captureScreenshot",
+                        {
+                            "format": "png",
+                            "clip": {
+                                "x": meta["x"],
+                                "y": meta["y"],
+                                "width": meta["width"],
+                                "height": meta["height"],
+                                "scale": 1,
+                            },
+                        },
+                    )
+                    out_dir.mkdir(parents=True, exist_ok=True)
+                    out_path = out_dir / cfg["filename"]
+                    out_path.write_bytes(base64.b64decode(str(shot["result"]["data"])))
+                    size = (int(round(meta["width"])), int(round(meta["height"])))
+                    return out_path, size, str(meta["text"]), str(meta["url"])
+
+                time.sleep(0.5)
+                raw_next = cdp.evaluate(PROBE_JS)
+                if not raw_next:
                     break
-            if used_browser is None:
-                raise RuntimeError(f"All headless browsers failed to render {filename}.")
+                probe = json.loads(str(raw_next))
+                if not probe.get("adShowing"):
+                    break
 
-            out_path = out_dir / filename
-            size = crop_button_image(raw_png, out_path)
-            results.append((out_path, size, used_browser))
+        raise RuntimeError(
+            f"Timed out after {timeout:.0f}s waiting for a live skippable ad ({lang}) on YouTube."
+        )
+    finally:
+        if cdp is not None:
+            cdp.close()
+        proc.terminate()
+        try:
+            proc.wait(timeout=3)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+        shutil.rmtree(profile_dir, ignore_errors=True)
 
-    return results
 
-
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--lang",
+        choices=("all", "uk", "en"),
+        default="all",
+        help="Template language(s) to capture from live YouTube.",
+    )
     parser.add_argument(
         "--out-dir",
         type=Path,
         default=Path("assets"),
-        help="Directory where cropped PNG templates will be saved.",
+        help="Destination directory for captured PNG templates.",
     )
     parser.add_argument(
-        "--browser",
-        choices=("auto", "chrome", "firefox"),
-        default="auto",
-        help="Headless browser engine to render HTML templates.",
+        "--save-full-frame-dir",
+        type=Path,
+        default=None,
+        help="Optional directory to also save untouched 1280x720 YouTube ad frames.",
     )
-    args = parser.parse_args()
+    parser.add_argument(
+        "--timeout",
+        type=float,
+        default=90.0,
+        help="Maximum seconds to wait per language for a skippable ad.",
+    )
+    args = parser.parse_args(argv)
 
-    for path, size, engine in capture_all(args.out_dir, browser=args.browser):
-        print(f"Captured {path} ({size[0]}x{size[1]}) via {engine}")
+    targets = ("uk", "en") if args.lang == "all" else (args.lang,)
+    for lang in targets:
+        path, size, text, url = capture_live_template(
+            lang=lang,
+            out_dir=args.out_dir,
+            timeout=args.timeout,
+            save_full_frame_dir=args.save_full_frame_dir,
+        )
+        print(f"Captured {path} ({size[0]}x{size[1]}) text={text!r} from {url}", flush=True)
     return 0
 
 
