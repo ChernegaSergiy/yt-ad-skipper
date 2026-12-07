@@ -329,14 +329,28 @@ def capture_live_template(
                             base64.b64decode(full_b64)
                         )
 
+                    cdp.send(
+                        "Emulation.setDefaultBackgroundColorOverride",
+                        {"color": {"r": 0, "g": 0, "b": 0, "a": 0}},
+                    )
                     rect_json = cdp.evaluate(
                         f"""new Promise((resolve) => {{
-                            const v = document.querySelector("video");
-                            const player = document.querySelector("#movie_player");
-                            if (v) v.style.visibility = "hidden";
-                            if (player) player.style.background = "#202020";
+                            const btn = document.querySelector("{SKIP_BUTTON_SELECTOR}");
+                            const ancestors = new Set();
+                            for (let cur = btn.parentElement; cur; cur = cur.parentElement) {{
+                                ancestors.add(cur);
+                            }}
+                            for (const el of document.querySelectorAll("*")) {{
+                                if (el !== btn && !btn.contains(el) && !ancestors.has(el)) {{
+                                    el.style.setProperty("visibility", "hidden", "important");
+                                }}
+                            }}
+                            for (const anc of ancestors) {{
+                                anc.style.setProperty("background", "transparent", "important");
+                                anc.style.setProperty("background-image", "none", "important");
+                                anc.style.setProperty("box-shadow", "none", "important");
+                            }}
                             requestAnimationFrame(() => requestAnimationFrame(() => {{
-                                const btn = document.querySelector("{SKIP_BUTTON_SELECTOR}");
                                 const r = btn.getBoundingClientRect();
                                 resolve(JSON.stringify({{
                                     x: r.x,
@@ -355,6 +369,7 @@ def capture_live_template(
                         "Page.captureScreenshot",
                         {
                             "format": "png",
+                            "omitBackground": True,
                             "clip": {
                                 "x": meta["x"],
                                 "y": meta["y"],
@@ -364,6 +379,7 @@ def capture_live_template(
                             },
                         },
                     )
+                    cdp.send("Emulation.setDefaultBackgroundColorOverride", {})
                     out_dir.mkdir(parents=True, exist_ok=True)
                     out_path = out_dir / cfg["filename"]
                     out_path.write_bytes(base64.b64decode(str(shot["result"]["data"])))
