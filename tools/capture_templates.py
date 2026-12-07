@@ -188,7 +188,10 @@ class CDPClient:
                 "awaitPromise": await_promise,
             },
         )
-        return res.get("result", {}).get("result", {}).get("value")
+        outer = res.get("result", {})
+        if isinstance(outer, dict) and "exceptionDetails" in outer:
+            raise RuntimeError(f"CDP JS exception: {outer['exceptionDetails']}")
+        return outer.get("result", {}).get("value")
 
     def close(self) -> None:
         try:
@@ -233,7 +236,7 @@ def _is_skip_ready(probe: dict[str, object], expected_substr: str) -> bool:
         and float(rect.get("height", 0.0)) > 15.0
         and display != "none"
         and visibility != "hidden"
-        and opacity > 0.5
+        and opacity >= 0.9
         and expected_substr in text
     )
 
@@ -342,13 +345,17 @@ def capture_live_template(
                             }}
                             for (const el of document.querySelectorAll("*")) {{
                                 if (el !== btn && !btn.contains(el) && !ancestors.has(el)) {{
-                                    el.style.setProperty("visibility", "hidden", "important");
+                                    if (el.style && typeof el.style.setProperty === "function") {{
+                                        el.style.setProperty("visibility", "hidden", "important");
+                                    }}
                                 }}
                             }}
                             for (const anc of ancestors) {{
-                                anc.style.setProperty("background", "transparent", "important");
-                                anc.style.setProperty("background-image", "none", "important");
-                                anc.style.setProperty("box-shadow", "none", "important");
+                                if (anc.style && typeof anc.style.setProperty === "function") {{
+                                    anc.style.setProperty("background", "transparent", "important");
+                                    anc.style.setProperty("background-image", "none", "important");
+                                    anc.style.setProperty("box-shadow", "none", "important");
+                                }}
                             }}
                             requestAnimationFrame(() => requestAnimationFrame(() => {{
                                 const r = btn.getBoundingClientRect();
