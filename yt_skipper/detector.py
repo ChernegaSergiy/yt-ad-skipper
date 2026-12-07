@@ -139,5 +139,5 @@ class SkipButtonDetector:
             confidence=max(0.0, best_conf),
             template=name,
             scale=scale,
-            bbox=(bx, by, bw, bh),
+            bbox=bbox,
         )
