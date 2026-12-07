@@ -6,10 +6,10 @@ A Linux desktop daemon that locates the YouTube "Пропустити" / "Skip" 
 
 ## Architecture
 
-1. **`tools/capture_templates.py`** — opens live `youtube.com` via Chrome DevTools Protocol (CDP), waits for an active ad with `.ytp-skip-ad-button`, hides the `<video>` layer, and captures authentic PNG templates for `uk` and `en` locales (without HTML/CSS imitation):
+1. **`tools/capture_templates.py`** — opens live `youtube.com` via Chrome DevTools Protocol (CDP), waits for an active ad with `.ytp-skip-ad-button`, hides surrounding layers without altering the button DOM, and captures transparent RGBA PNG templates via `omitBackground` for `uk` and `en` locales (without HTML/CSS imitation):
    - `assets/skip_uk.png` ("Пропустити")
    - `assets/skip_en.png` ("Skip")
-2. **`yt_skipper/detector.py`** — multi-scale OpenCV detector (`0.7x`–`1.4x`) that trims rounded outer pill edges and locates the button regardless of fullscreen or windowed sizing.
+2. **`yt_skipper/detector.py`** — multi-scale OpenCV detector (`0.7x`–`1.4x`) using alpha-mask template matching (`TM_CCOEFF_NORMED` with `mask=`) so transparent outer corners are ignored regardless of background color or window/fullscreen scaling.
 3. **`yt_skipper/capture.py`** — screen capture backends (`gnome-dbus`, `grim`, `gnome-screenshot`, `mss`, `PIL`, or `--once-image` for file-based testing).
 4. **`yt_skipper/clicker.py`** — mouse click automation at detected coordinates (`ydotool` / `dotool` on Wayland, `xdotool` / `pyautogui` on X11, or `--dry-run`).
 5. **`yt_skipper/mdns.py`** — DNS-SD service advertisement for `_yt-skip._tcp.local.` using `avahi-publish-service`, `zeroconf`, or a built-in pure-Python UDP multicast (`224.0.0.251:5353`) responder.
