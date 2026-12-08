@@ -3,6 +3,7 @@
 # yt-ad-skipper
 
 [![CI](https://github.com/ChernegaSergiy/yt-ad-skipper/actions/workflows/ci.yml/badge.svg)](https://github.com/ChernegaSergiy/yt-ad-skipper/actions/workflows/ci.yml)
+[![License: CSSM Unlimited License v2.0](https://img.shields.io/badge/License-CSSM%20Unlimited%20License%20v2.0-blue.svg?logo=opensourceinitiative)](LICENSE)
 
 A Linux desktop daemon that locates the YouTube "Пропустити" / "Skip" button using OpenCV (`TM_CCOEFF_NORMED` across multiple scales) and advertises a local HTTP control server over **mDNS / DNS-SD** (`_yt-skip._tcp.local.`), paired with a Holo UI Android remote control app in [`android/`](android/).
 
