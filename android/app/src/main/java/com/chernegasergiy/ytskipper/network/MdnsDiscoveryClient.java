@@ -13,6 +13,7 @@ import java.net.InetAddress;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -25,6 +26,11 @@ public class MdnsDiscoveryClient {
         void onDiscoveryError(String message);
     }
 
+    private static final long RESTART_DELAY_MS = 100L;
+    private static final long STOP_TIMEOUT_MS = 400L;
+    private static final long RESOLVE_RETRY_DELAY_MS = 250L;
+    private static final int MAX_RESOLVE_ATTEMPTS = 3;
+
     private final NsdManager nsdManager;
     private final WifiManager wifiManager;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -32,12 +38,15 @@ public class MdnsDiscoveryClient {
 
     private final Map<String, DiscoveredHost> discoveredHosts = new LinkedHashMap<>();
     private final Queue<NsdServiceInfo> resolveQueue = new ArrayDeque<>();
+    private final Map<String, Integer> resolveAttempts = new HashMap<>();
 
     private WifiManager.MulticastLock multicastLock;
-    private NsdManager.DiscoveryListener discoveryListener;
+    private NsdManager.DiscoveryListener activeListener;
+    private long generation = 0L;
     private boolean running = false;
+    private boolean stopping = false;
     private boolean resolving = false;
-    private String activeServiceType = "_yt-skip._tcp.";
+    private String pendingStartServiceType = null;
 
     public MdnsDiscoveryClient(Context context, Listener listener) {
         Context appContext = context.getApplicationContext();
@@ -47,40 +56,119 @@ public class MdnsDiscoveryClient {
     }
 
     public synchronized void start(String rawServiceType) {
-        stop();
         if (nsdManager == null) {
             postError("NsdManager unavailable on this device");
             return;
         }
 
-        activeServiceType = normalizeServiceType(rawServiceType);
+        final long myGen = ++generation;
+        String targetType = normalizeServiceType(rawServiceType);
         discoveredHosts.clear();
         resolveQueue.clear();
+        resolveAttempts.clear();
         resolving = false;
         running = true;
 
         acquireMulticastLock();
 
-        discoveryListener = new NsdManager.DiscoveryListener() {
+        if (activeListener != null) {
+            pendingStartServiceType = targetType;
+            if (!stopping) {
+                stopping = true;
+                try {
+                    nsdManager.stopServiceDiscovery(activeListener);
+                } catch (Exception ignored) {
+                    activeListener = null;
+                    stopping = false;
+                    pendingStartServiceType = null;
+                    beginDiscoveryLocked(targetType, myGen);
+                    return;
+                }
+            }
+
+            mainHandler.postDelayed(() -> {
+                synchronized (MdnsDiscoveryClient.this) {
+                    if (running && generation == myGen && stopping && pendingStartServiceType != null) {
+                        String nextType = pendingStartServiceType;
+                        pendingStartServiceType = null;
+                        activeListener = null;
+                        stopping = false;
+                        beginDiscoveryLocked(nextType, myGen);
+                    }
+                }
+            }, STOP_TIMEOUT_MS);
+            return;
+        }
+
+        pendingStartServiceType = null;
+        beginDiscoveryLocked(targetType, myGen);
+    }
+
+    public synchronized void stop() {
+        generation++;
+        running = false;
+        resolving = false;
+        pendingStartServiceType = null;
+        resolveQueue.clear();
+        resolveAttempts.clear();
+
+        if (nsdManager != null && activeListener != null && !stopping) {
+            stopping = true;
+            try {
+                nsdManager.stopServiceDiscovery(activeListener);
+            } catch (Exception ignored) {
+                activeListener = null;
+                stopping = false;
+            }
+        }
+        releaseMulticastLock();
+    }
+
+    private void beginDiscoveryLocked(String serviceType, long myGen) {
+        if (!running || generation != myGen || nsdManager == null) {
+            return;
+        }
+
+        NsdManager.DiscoveryListener listenerImpl = new NsdManager.DiscoveryListener() {
             @Override
             public void onDiscoveryStarted(String regType) {
+                synchronized (MdnsDiscoveryClient.this) {
+                    if (!running || generation != myGen || activeListener != this) {
+                        return;
+                    }
+                }
                 mainHandler.post(listener::onDiscoveryStarted);
             }
 
             @Override
             public void onServiceFound(NsdServiceInfo serviceInfo) {
                 synchronized (MdnsDiscoveryClient.this) {
-                    if (!running) {
+                    if (!running || generation != myGen || activeListener != this) {
                         return;
                     }
-                    resolveQueue.add(serviceInfo);
-                    resolveNextLocked();
+                    String foundName = serviceInfo.getServiceName();
+                    boolean alreadyQueued = false;
+                    if (foundName != null) {
+                        for (NsdServiceInfo queued : resolveQueue) {
+                            if (foundName.equals(queued.getServiceName())) {
+                                alreadyQueued = true;
+                                break;
+                            }
+                        }
+                    }
+                    if (!alreadyQueued) {
+                        resolveQueue.add(serviceInfo);
+                    }
+                    resolveNextLocked(myGen);
                 }
             }
 
             @Override
             public void onServiceLost(NsdServiceInfo serviceInfo) {
                 synchronized (MdnsDiscoveryClient.this) {
+                    if (!running || generation != myGen || activeListener != this) {
+                        return;
+                    }
                     String name = serviceInfo.getServiceName();
                     if (name != null && discoveredHosts.remove(name) != null) {
                         postHostsSnapshotLocked();
@@ -90,49 +178,91 @@ public class MdnsDiscoveryClient {
 
             @Override
             public void onDiscoveryStopped(String serviceType) {
+                handleListenerStopped(this);
             }
 
             @Override
-            public void onStartDiscoveryFailed(String serviceType, int errorCode) {
+            public void onStartDiscoveryFailed(String failedServiceType, int errorCode) {
+                boolean notifyError = false;
                 synchronized (MdnsDiscoveryClient.this) {
-                    stopInternalLocked();
+                    if (activeListener == this) {
+                        activeListener = null;
+                        stopping = false;
+                    }
+                    if (generation == myGen) {
+                        running = false;
+                        resolving = false;
+                        pendingStartServiceType = null;
+                        resolveQueue.clear();
+                        resolveAttempts.clear();
+                        releaseMulticastLock();
+                        notifyError = true;
+                    } else if (running && pendingStartServiceType != null) {
+                        String nextType = pendingStartServiceType;
+                        long nextGen = generation;
+                        pendingStartServiceType = null;
+                        mainHandler.postDelayed(() -> {
+                            synchronized (MdnsDiscoveryClient.this) {
+                                beginDiscoveryLocked(nextType, nextGen);
+                            }
+                        }, RESTART_DELAY_MS);
+                    }
                 }
-                postError("mDNS start failed (" + errorCode + ")");
+                if (notifyError) {
+                    postError("mDNS start failed (" + errorCode + ")");
+                }
             }
 
             @Override
-            public void onStopDiscoveryFailed(String serviceType, int errorCode) {
+            public void onStopDiscoveryFailed(String failedServiceType, int errorCode) {
+                handleListenerStopped(this);
             }
         };
 
+        activeListener = listenerImpl;
+        stopping = false;
+
         try {
-            nsdManager.discoverServices(activeServiceType, NsdManager.PROTOCOL_DNS_SD, discoveryListener);
+            nsdManager.discoverServices(serviceType, NsdManager.PROTOCOL_DNS_SD, listenerImpl);
         } catch (Exception e) {
-            stopInternalLocked();
+            if (activeListener == listenerImpl) {
+                activeListener = null;
+            }
+            running = false;
+            resolving = false;
+            pendingStartServiceType = null;
+            resolveQueue.clear();
+            resolveAttempts.clear();
+            releaseMulticastLock();
             postError(e.getMessage() != null ? e.getMessage() : "mDNS discovery error");
         }
     }
 
-    public synchronized void stop() {
-        stopInternalLocked();
-    }
-
-    private void stopInternalLocked() {
-        running = false;
-        resolving = false;
-        resolveQueue.clear();
-        if (nsdManager != null && discoveryListener != null) {
-            try {
-                nsdManager.stopServiceDiscovery(discoveryListener);
-            } catch (Exception ignored) {
+    private void handleListenerStopped(NsdManager.DiscoveryListener stoppedListener) {
+        synchronized (this) {
+            if (activeListener != stoppedListener) {
+                return;
             }
-            discoveryListener = null;
+            activeListener = null;
+            stopping = false;
+
+            if (running && pendingStartServiceType != null) {
+                final String nextType = pendingStartServiceType;
+                final long nextGen = generation;
+                pendingStartServiceType = null;
+                mainHandler.postDelayed(() -> {
+                    synchronized (MdnsDiscoveryClient.this) {
+                        beginDiscoveryLocked(nextType, nextGen);
+                    }
+                }, RESTART_DELAY_MS);
+            } else if (!running) {
+                releaseMulticastLock();
+            }
         }
-        releaseMulticastLock();
     }
 
-    private void resolveNextLocked() {
-        if (!running || resolving || resolveQueue.isEmpty() || nsdManager == null) {
+    private void resolveNextLocked(long myGen) {
+        if (!running || generation != myGen || resolving || resolveQueue.isEmpty() || nsdManager == null) {
             return;
         }
         NsdServiceInfo next = resolveQueue.poll();
@@ -145,40 +275,65 @@ public class MdnsDiscoveryClient {
                 @Override
                 public void onResolveFailed(NsdServiceInfo serviceInfo, int errorCode) {
                     synchronized (MdnsDiscoveryClient.this) {
+                        if (!running || generation != myGen) {
+                            return;
+                        }
                         resolving = false;
-                        resolveNextLocked();
+                        String name = next.getServiceName();
+                        int attempt = name != null && resolveAttempts.containsKey(name)
+                            ? resolveAttempts.get(name)
+                            : 0;
+                        if (attempt < MAX_RESOLVE_ATTEMPTS) {
+                            if (name != null) {
+                                resolveAttempts.put(name, attempt + 1);
+                            }
+                            mainHandler.postDelayed(() -> {
+                                synchronized (MdnsDiscoveryClient.this) {
+                                    if (running && generation == myGen) {
+                                        resolveQueue.add(next);
+                                        resolveNextLocked(myGen);
+                                    }
+                                }
+                            }, RESOLVE_RETRY_DELAY_MS);
+                        }
+                        resolveNextLocked(myGen);
                     }
                 }
 
                 @Override
                 public void onServiceResolved(NsdServiceInfo serviceInfo) {
                     synchronized (MdnsDiscoveryClient.this) {
-                        resolving = false;
-                        if (running) {
-                            InetAddress hostAddr = serviceInfo.getHost();
-                            String hostIp = hostAddr != null ? hostAddr.getHostAddress() : null;
-                            int port = serviceInfo.getPort();
-                            if (hostIp != null && !hostIp.isEmpty() && port > 0) {
-                                String path = extractSkipPath(serviceInfo);
-                                DiscoveredHost item = new DiscoveredHost(
-                                    serviceInfo.getServiceName(),
-                                    hostIp,
-                                    hostAddr,
-                                    port,
-                                    path,
-                                    false
-                                );
-                                discoveredHosts.put(item.serviceName, item);
-                                postHostsSnapshotLocked();
-                            }
-                            resolveNextLocked();
+                        if (!running || generation != myGen) {
+                            return;
                         }
+                        resolving = false;
+                        String resolvedName = serviceInfo.getServiceName();
+                        if (resolvedName != null) {
+                            resolveAttempts.remove(resolvedName);
+                        }
+                        InetAddress hostAddr = serviceInfo.getHost();
+                        String hostIp = hostAddr != null ? hostAddr.getHostAddress() : null;
+                        int port = serviceInfo.getPort();
+                        if (hostIp != null && !hostIp.isEmpty() && port > 0) {
+                            String path = extractSkipPath(serviceInfo);
+                            DiscoveredHost item = new DiscoveredHost(
+                                resolvedName,
+                                hostIp,
+                                hostAddr,
+                                port,
+                                path,
+                                false
+                            );
+                            discoveredHosts.put(item.serviceName, item);
+                            postHostsSnapshotLocked();
+                        }
+                        resolveNextLocked(myGen);
                     }
                 }
             });
         } catch (Exception ignored) {
             resolving = false;
-            resolveNextLocked();
+            resolveNextLocked(myGen);
         }
     }
 
