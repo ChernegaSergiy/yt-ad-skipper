@@ -16,6 +16,7 @@ import cv2
 import numpy as np
 
 import main as skipper_cli
+from yt_skipper.capture import ScreenCapturer
 from yt_skipper.clicker import MouseClicker
 from yt_skipper.detector import SkipButtonDetector
 from yt_skipper.mdns import (
@@ -25,6 +26,7 @@ from yt_skipper.mdns import (
     encode_dns_name,
     encode_txt_records,
 )
+from yt_skipper.portal import extract_bgr_frame, scale_coordinates
 from yt_skipper.server import SkipperController, create_server
 
 
@@ -279,6 +281,52 @@ class HTTPServerTests(unittest.TestCase):
             self.assertIn(struct.pack("!H", bound_port), pkt)
         finally:
             srv.server_close()
+
+
+class WaylandPortalHelpersTests(unittest.TestCase):
+    def test_extract_bgr_frame_handles_packed_and_padded_strides(self) -> None:
+        width, height = 13, 4
+        expected = np.arange(width * height * 3, dtype=np.uint8).reshape((height, width, 3))
+
+        packed = extract_bgr_frame(expected.tobytes(), width, height)
+        self.assertTrue(np.array_equal(packed, expected))
+
+        # GStreamer aligns each 39-byte BGR row to 40 bytes (1 byte padding per row)
+        rows = expected.reshape((height, width * 3))
+        padded_rows = np.pad(rows, ((0, 0), (0, 1)), mode="constant", constant_values=255)
+        unpadded = extract_bgr_frame(padded_rows.tobytes(), width, height)
+        self.assertEqual(unpadded.shape, (height, width, 3))
+        self.assertTrue(unpadded.flags["C_CONTIGUOUS"])
+        self.assertTrue(np.array_equal(unpadded, expected))
+
+    def test_scale_coordinates_identity_and_hidpi(self) -> None:
+        self.assertEqual(scale_coordinates(100, 200, (1920, 1080), None), (100.0, 200.0))
+        self.assertEqual(scale_coordinates(100, 200, (1920, 1080), (1920, 1080)), (100.0, 200.0))
+
+        lx, ly = scale_coordinates(960, 540, (1920, 1080), (1280, 720))
+        self.assertAlmostEqual(lx, 640.0)
+        self.assertAlmostEqual(ly, 360.0)
+
+    def test_capturer_and_clicker_delegate_to_portal_session(self) -> None:
+        expected_frame = make_synthetic_frame(seed=15, bright=True)
+        clicks: list[tuple[int, int]] = []
+
+        class _FakePortal:
+            def capture(self) -> np.ndarray:
+                return expected_frame
+
+            def click(self, x: int, y: int) -> None:
+                clicks.append((x, y))
+
+        portal = _FakePortal()
+        capturer = ScreenCapturer(backend="portal", portal_session=portal)
+        clicker = MouseClicker(backend="portal", dry_run=False, portal_session=portal)
+
+        self.assertEqual(capturer.active_backend, "portal")
+        self.assertEqual(clicker.active_backend, "portal")
+        self.assertTrue(np.array_equal(capturer.capture(), expected_frame))
+        self.assertEqual(clicker.click(812, 469), "portal")
+        self.assertEqual(clicks, [(812, 469)])
 
 
 if __name__ == "__main__":
