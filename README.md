@@ -7,6 +7,15 @@
 
 A Linux desktop daemon that locates the YouTube "Пропустити" / "Skip" button using OpenCV (`TM_CCOEFF_NORMED` across multiple scales) and advertises a local HTTP control server over **mDNS / DNS-SD** (`_yt-skip._tcp.local.`), paired with a Holo UI Android remote control app in [`android/`](android/).
 
+## Features
+
+- **Multi-Scale OpenCV Alpha-Mask Detection**: Locates Ukrainian ("Пропустити") and English ("Skip") YouTube buttons across window sizes and fullscreen scaling (`0.7x`–`1.4x`) while ignoring transparent outer corners.
+- **Authentic Live-Captured Templates**: Captures real `.ytp-skip-ad-button` RGBA PNG templates directly from live `youtube.com` via Chrome DevTools Protocol with no HTML/CSS imitation.
+- **Zero-Configuration mDNS / DNS-SD Discovery**: Advertises `_yt-skip._tcp.local.` over the local Wi-Fi network via `avahi-publish-service`, `zeroconf`, or a pure-Python UDP multicast responder.
+- **Wayland & X11 Support**: Works across Linux desktop sessions using pluggable screen capture (`gnome-dbus`, `grim`, `gnome-screenshot`, `mss`, `PIL`) and input (`ydotool`, `dotool`, `xdotool`, `pyautogui`, `--dry-run`) backends.
+- **Lightweight HTTP JSON API**: Built purely on Python's standard library (`ThreadingHTTPServer`) exposing `/health`, `/status`, and `POST /skip`.
+- **Android Holo UI Remote Client**: Dedicated Android app in [`android/`](android/) with automatic `NsdManager` mDNS discovery, manual host/port fallback, haptic feedback, and English/Ukrainian UI.
+
 ## Architecture
 
 1. **`tools/capture_templates.py`** — opens live `youtube.com` via Chrome DevTools Protocol (CDP), waits for an active ad with `.ytp-skip-ad-button`, hides surrounding layers without altering the button DOM, and captures transparent RGBA PNG templates via `omitBackground` for `uk` and `en` locales (without HTML/CSS imitation):
