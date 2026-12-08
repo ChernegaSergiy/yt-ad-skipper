@@ -5,6 +5,7 @@ from __future__ import annotations
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import socket
 import threading
 from typing import Any
 
@@ -111,6 +112,19 @@ class SkipperHTTPServer(ThreadingHTTPServer):
         super().__init__(server_address, SkipperRequestHandler)
 
 
+class DualStackSkipperHTTPServer(SkipperHTTPServer):
+    """Dual-stack IPv6+IPv4 HTTP server accepting both IPv4 and IPv6 mDNS clients."""
+
+    address_family = socket.AF_INET6
+
+    def server_bind(self) -> None:
+        try:
+            self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+        except OSError:
+            pass
+        super().server_bind()
+
+
 class SkipperRequestHandler(BaseHTTPRequestHandler):
     """JSON HTTP handler for LAN / mDNS remote control clients."""
 
@@ -180,5 +194,13 @@ def create_server(
     controller: SkipperController,
     quiet: bool = False,
 ) -> SkipperHTTPServer:
-    """Create configured ThreadingHTTPServer bound to host:port."""
-    return SkipperHTTPServer((host, int(port)), controller=controller, quiet=quiet)
+    """Create configured ThreadingHTTPServer bound to host:port (dual-stack on wildcard)."""
+    target_port = int(port)
+    if host in ("", "0.0.0.0", "::") and socket.has_ipv6:
+        try:
+            return DualStackSkipperHTTPServer(("::", target_port), controller=controller, quiet=quiet)
+        except OSError:
+            return SkipperHTTPServer(("0.0.0.0", target_port), controller=controller, quiet=quiet)
+    if ":" in host:
+        return DualStackSkipperHTTPServer((host, target_port), controller=controller, quiet=quiet)
+    return SkipperHTTPServer((host, target_port), controller=controller, quiet=quiet)
