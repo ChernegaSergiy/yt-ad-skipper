@@ -78,7 +78,9 @@ class ScreenCapturer:
         if session == "wayland":
             if portal_session is not None or is_portal_available():
                 return "portal"
-            if shutil.which("grim"):
+            # grim needs wlr-screencopy, which GNOME Mutter does not implement.
+            is_gnome = "gnome" in os.environ.get("XDG_CURRENT_DESKTOP", "").lower()
+            if not is_gnome and shutil.which("grim"):
                 return "grim"
             if shutil.which("gdbus"):
                 return "gnome-dbus"
