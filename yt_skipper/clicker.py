@@ -5,8 +5,10 @@ from __future__ import annotations
 import importlib.util
 import shutil
 import subprocess
+from typing import Any
 
 from yt_skipper.capture import detect_session_type
+from yt_skipper.portal import is_portal_available
 
 
 def _has_module(name: str) -> bool:
@@ -16,17 +18,30 @@ def _has_module(name: str) -> bool:
 class MouseClicker:
     """Click target screen coordinates using Wayland or X11 input backends."""
 
-    VALID_BACKENDS = ("auto", "dry-run", "ydotool", "dotool", "xdotool", "pyautogui")
+    VALID_BACKENDS = ("auto", "portal", "dry-run", "ydotool", "dotool", "xdotool", "pyautogui")
 
-    def __init__(self, backend: str = "auto", dry_run: bool = False) -> None:
+    def __init__(
+        self,
+        backend: str = "auto",
+        dry_run: bool = False,
+        portal_session: Any | None = None,
+    ) -> None:
         if backend not in self.VALID_BACKENDS:
             raise ValueError(f"Unsupported click backend: {backend}")
         self.requested_backend = backend
         self.dry_run = bool(dry_run)
-        self.active_backend = self._resolve_backend(backend, self.dry_run)
+        self._portal_session = portal_session
+        self.active_backend = self._resolve_backend(
+            backend, self.dry_run, portal_session=portal_session
+        )
 
     @classmethod
-    def _resolve_backend(cls, backend: str, dry_run: bool) -> str:
+    def _resolve_backend(
+        cls,
+        backend: str,
+        dry_run: bool,
+        portal_session: Any | None = None,
+    ) -> str:
         if dry_run or backend == "dry-run":
             return "dry-run"
         if backend != "auto":
@@ -34,6 +49,8 @@ class MouseClicker:
 
         session = detect_session_type()
         if session == "wayland":
+            if portal_session is not None or is_portal_available():
+                return "portal"
             if shutil.which("ydotool"):
                 return "ydotool"
             if shutil.which("dotool"):
@@ -52,6 +69,14 @@ class MouseClicker:
 
         if backend == "dry-run":
             return "dry-run"
+
+        if backend == "portal":
+            if self._portal_session is None:
+                raise RuntimeError(
+                    "MouseClicker 'portal' backend requires an active WaylandPortalSession."
+                )
+            self._portal_session.click(ix, iy)
+            return "portal"
 
         if backend == "ydotool":
             move = subprocess.run(
