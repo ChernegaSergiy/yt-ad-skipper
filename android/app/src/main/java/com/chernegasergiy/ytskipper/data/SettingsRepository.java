@@ -6,7 +6,7 @@ import android.preference.PreferenceManager;
 
 public class SettingsRepository {
     public static final String DEFAULT_SERVICE_TYPE = "_yt-skip._tcp.";
-    public static final int DEFAULT_PORT = 8765;
+    public static final int DEFAULT_PORT = 0;
     public static final int DEFAULT_TIMEOUT_MS = 3000;
 
     private final SharedPreferences prefs;
@@ -28,14 +28,23 @@ public class SettingsRepository {
         return trimmed.endsWith(".") ? trimmed : trimmed + ".";
     }
 
+    public String getTargetServiceName() {
+        String raw = prefs.getString("pref_service_name", "");
+        return raw != null ? raw.trim() : "";
+    }
+
     public String getManualHost() {
         String raw = prefs.getString("pref_manual_host", "");
         return raw != null ? raw.trim() : "";
     }
 
     public int getManualPort() {
+        String raw = prefs.getString("pref_manual_port", String.valueOf(DEFAULT_PORT));
+        if (raw == null || raw.trim().isEmpty()) {
+            return DEFAULT_PORT;
+        }
         try {
-            int port = Integer.parseInt(prefs.getString("pref_manual_port", String.valueOf(DEFAULT_PORT)));
+            int port = Integer.parseInt(raw.trim());
             if (port >= 1 && port <= 65535) {
                 return port;
             }
