@@ -22,8 +22,8 @@ A Linux desktop daemon that locates the YouTube "Пропустити" / "Skip" 
    - `assets/skip_uk.png` ("Пропустити")
    - `assets/skip_en.png` ("Skip")
 2. **`yt_skipper/detector.py`** — multi-scale OpenCV detector (`0.7x`–`1.4x`) using alpha-mask template matching (`TM_CCOEFF_NORMED` with `mask=`) so transparent outer corners are ignored regardless of background color or window/fullscreen scaling.
-3. **`yt_skipper/capture.py`** — screen capture backends (`gnome-dbus`, `grim`, `gnome-screenshot`, `mss`, `PIL`, or `--once-image` for file-based testing).
-4. **`yt_skipper/clicker.py`** — mouse click automation at detected coordinates (`ydotool` / `dotool` on Wayland, `xdotool` / `pyautogui` on X11, or `--dry-run`).
+3. **`yt_skipper/capture.py` & `yt_skipper/portal.py`** — screen capture backends (`portal` via XDG ScreenCast + PipeWire on GNOME Wayland, `gnome-dbus`, `grim`, `gnome-screenshot`, `mss`, `PIL`, or `--once-image`).
+4. **`yt_skipper/clicker.py` & `yt_skipper/portal.py`** — mouse click automation at detected coordinates (`portal` via XDG RemoteDesktop on Wayland, `ydotool` / `dotool`, `xdotool` / `pyautogui`, or `--dry-run`).
 5. **`yt_skipper/mdns.py`** — DNS-SD service advertisement for `_yt-skip._tcp.local.` using `avahi-publish-service`, `zeroconf`, or a built-in pure-Python UDP multicast (`224.0.0.251:5353`) responder.
 6. **`yt_skipper/server.py` + `main.py`** — HTTP JSON API built on Python's standard library (`ThreadingHTTPServer`).
 
@@ -72,8 +72,9 @@ The Holo UI (`@android:style/Theme.Holo`) Android remote application lives in [`
 
 ## Fedora / Wayland Notes
 
+- On GNOME Wayland, both screen capture and mouse clicks run natively without root/sudo through the **XDG Desktop Portal** (`ScreenCast` + `RemoteDesktop` + PipeWire via PyGObject/GStreamer), saving a persistent restore token under `~/.cache/yt-ad-skipper/portal_restore_token` after first approval.
 - System `avahi-publish-service` (or the built-in UDP mDNS responder) is used to advertise mDNS with no extra third-party packages required.
-- For real mouse clicks on Wayland, install `ydotool` or `dotool` (or pass `--dry-run` to test detection only).
+- Alternative Wayland tools (`grim`, `ydotool`, `dotool`) remain supported via `--capture-backend` and `--click-backend`.
 
 ## Tests
 
