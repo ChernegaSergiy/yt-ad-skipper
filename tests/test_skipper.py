@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import json
 import math
+import os
 from pathlib import Path
 import socket
 import struct
 import threading
 import unittest
+from unittest import mock
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
@@ -26,7 +28,7 @@ from yt_skipper.mdns import (
     encode_dns_name,
     encode_txt_records,
 )
-from yt_skipper.portal import extract_bgr_frame, scale_coordinates
+from yt_skipper.portal import SCREENCAST_IFACE, extract_bgr_frame, scale_coordinates
 from yt_skipper.server import (
     DualStackSkipperHTTPServer,
     SkipperController,
@@ -357,6 +359,21 @@ class WaylandPortalHelpersTests(unittest.TestCase):
         self.assertTrue(np.array_equal(capturer.capture(), expected_frame))
         self.assertEqual(clicker.click(812, 469), "portal")
         self.assertEqual(clicks, [(812, 469)])
+
+    def test_auto_click_skips_portal_without_remote_desktop(self) -> None:
+        def screencast_only(interface: str = SCREENCAST_IFACE) -> bool:
+            return interface == SCREENCAST_IFACE
+
+        with mock.patch.dict(os.environ, {"XDG_SESSION_TYPE": "wayland"}), mock.patch(
+            "yt_skipper.capture.is_portal_available", screencast_only
+        ), mock.patch("yt_skipper.clicker.is_portal_available", screencast_only), mock.patch(
+            "shutil.which", lambda name: "/usr/bin/ydotool" if name == "ydotool" else None
+        ):
+            capturer = ScreenCapturer(backend="auto")
+            clicker = MouseClicker(backend="auto", dry_run=False)
+
+        self.assertEqual(capturer.active_backend, "portal")
+        self.assertEqual(clicker.active_backend, "ydotool")
 
 
 if __name__ == "__main__":
