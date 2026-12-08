@@ -27,7 +27,12 @@ def build_parser() -> argparse.ArgumentParser:
         description="Remote YouTube Skip Ad daemon using OpenCV template matching and mDNS."
     )
     parser.add_argument("--host", default="0.0.0.0", help="HTTP bind address (default: 0.0.0.0)")
-    parser.add_argument("--port", type=int, default=8765, help="HTTP listen port (default: 8765)")
+    parser.add_argument(
+        "--port",
+        type=int,
+        default=0,
+        help="HTTP listen port (default: 0 for auto-assigned free port)",
+    )
     parser.add_argument("--name", default=default_name, help="mDNS advertised service name")
     parser.add_argument(
         "--templates",
@@ -90,18 +95,18 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(payload, ensure_ascii=False, indent=2))
         return 0 if status_code == 200 else 1
 
-    mdns = MDNSAdvertiser(
-        service_name=args.name,
-        port=args.port,
-        backend=args.mdns_backend,
-    )
     controller = SkipperController(
         detector=detector,
         capturer=capturer,
         clicker=clicker,
-        mdns=mdns,
     )
     server = create_server(args.host, args.port, controller=controller)
+    mdns = MDNSAdvertiser(
+        service_name=args.name,
+        port=server.server_port,
+        backend=args.mdns_backend,
+    )
+    controller.mdns = mdns
 
     stop_event = threading.Event()
 
