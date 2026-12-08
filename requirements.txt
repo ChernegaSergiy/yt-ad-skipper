@@ -1,6 +1,6 @@
 opencv-python>=5.1.0.95
 numpy>=1.24.0
-Pillow>=10.0.0
+Pillow>=13.0.0
 
 # Optional backends (pure-Python UDP / avahi-publish-service and GNOME D-Bus work without them)
 # zeroconf>=0.131.0
