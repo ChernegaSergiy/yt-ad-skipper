@@ -108,24 +108,28 @@
     <LinearLayout
         android:layout_width="0dp"
         android:layout_height="match_parent"
-        android:layout_weight="1.2"
+        android:layout_weight="1"
         android:orientation="vertical"
         android:gravity="center"
         android:padding="24dp">
 
         <Button
             android:id="@+id/btnSkipAd"
-            android:layout_width="match_parent"
-            android:layout_height="match_parent"
-            android:minHeight="120dp"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:minWidth="200dp"
             android:background="@drawable/bg_skip_button"
             android:drawableTop="@drawable/ic_skip_next"
-            android:drawablePadding="12dp"
-            android:padding="24dp"
+            android:drawablePadding="10dp"
+            android:paddingLeft="28dp"
+            android:paddingRight="28dp"
+            android:paddingTop="24dp"
+            android:paddingBottom="24dp"
+            android:gravity="center"
             android:text="@string/action_skip_ad"
             android:textColor="#FFFFFF"
             android:fontFamily="sans-serif-light"
-            android:textSize="22sp"
+            android:textSize="20sp"
             android:textAllCaps="true" />
     </LinearLayout>
 
