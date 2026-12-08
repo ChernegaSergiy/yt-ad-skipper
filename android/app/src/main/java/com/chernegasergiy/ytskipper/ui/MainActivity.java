@@ -316,16 +316,30 @@ public class MainActivity extends Activity implements MdnsDiscoveryClient.Listen
             return;
         }
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 VibratorManager vibratorManager =
                     (VibratorManager) getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
                 if (vibratorManager != null) {
                     Vibrator defaultVibrator = vibratorManager.getDefaultVibrator();
                     if (defaultVibrator != null && defaultVibrator.hasVibrator()) {
                         VibrationEffect effect =
-                            VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK);
+                            VibrationEffect.createOneShot(50L, VibrationEffect.DEFAULT_AMPLITUDE);
+                        VibrationAttributes attributes =
+                            VibrationAttributes.createForUsage(VibrationAttributes.USAGE_ALARM);
+                        defaultVibrator.vibrate(effect, attributes);
+                        return;
+                    }
+                }
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                VibratorManager vibratorManager =
+                    (VibratorManager) getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+                if (vibratorManager != null) {
+                    Vibrator defaultVibrator = vibratorManager.getDefaultVibrator();
+                    if (defaultVibrator != null && defaultVibrator.hasVibrator()) {
+                        VibrationEffect effect =
+                            VibrationEffect.createOneShot(50L, VibrationEffect.DEFAULT_AMPLITUDE);
                         VibrationAttributes attributes = new VibrationAttributes.Builder()
-                            .setUsage(VibrationAttributes.USAGE_TOUCH)
+                            .setUsage(VibrationAttributes.USAGE_ALARM)
                             .build();
                         vibratorManager.vibrate(
                             CombinedVibration.createParallel(effect),
@@ -337,32 +351,23 @@ public class MainActivity extends Activity implements MdnsDiscoveryClient.Listen
             } else {
                 Vibrator vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
                 if (vibrator != null && vibrator.hasVibrator()) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                         AudioAttributes audioAttributes = new AudioAttributes.Builder()
                             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                            .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                            .setUsage(AudioAttributes.USAGE_ALARM)
                             .build();
                         vibrator.vibrate(
-                            VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK),
-                            audioAttributes
-                        );
-                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        AudioAttributes audioAttributes = new AudioAttributes.Builder()
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                            .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
-                            .build();
-                        vibrator.vibrate(
-                            VibrationEffect.createOneShot(35L, VibrationEffect.DEFAULT_AMPLITUDE),
+                            VibrationEffect.createOneShot(50L, VibrationEffect.DEFAULT_AMPLITUDE),
                             audioAttributes
                         );
                     } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                         AudioAttributes audioAttributes = new AudioAttributes.Builder()
                             .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                            .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                            .setUsage(AudioAttributes.USAGE_ALARM)
                             .build();
-                        vibrator.vibrate(35L, audioAttributes);
+                        vibrator.vibrate(50L, audioAttributes);
                     } else {
-                        vibrator.vibrate(35L);
+                        vibrator.vibrate(50L);
                     }
                     return;
                 }
