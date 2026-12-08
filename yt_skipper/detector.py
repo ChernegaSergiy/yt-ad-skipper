@@ -46,6 +46,17 @@ def _to_grayscale(frame: np.ndarray) -> np.ndarray:
     return cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
 
 
+def _fill_transparent_with_mean(gray_tmpl: np.ndarray, mask: np.ndarray | None) -> np.ndarray:
+    """Fill transparent pixels with the opaque mean so unmasked FFT ignores border pixels."""
+    if mask is None:
+        return gray_tmpl
+    opaque = mask > 0
+    if not np.any(opaque) or np.all(opaque):
+        return gray_tmpl
+    mean_val = int(round(float(gray_tmpl[opaque].mean())))
+    return np.where(opaque, gray_tmpl, mean_val).astype(np.uint8)
+
+
 class SkipButtonDetector:
     """Multi-scale OpenCV template matcher across one or more PNG button templates."""
 
@@ -59,6 +70,7 @@ class SkipButtonDetector:
         self.threshold = float(threshold)
         self.scales = tuple(scales)
         self._templates = self._load_templates(self.templates_dir)
+        self._prepared = self._prepare_templates(self._templates, self.scales)
 
     @property
     def template_names(self) -> list[str]:
@@ -91,6 +103,37 @@ class SkipButtonDetector:
             raise FileNotFoundError(f"No readable PNG templates found in {templates_dir}")
         return loaded
 
+    @staticmethod
+    def _prepare_templates(
+        templates: list[tuple[str, np.ndarray, np.ndarray | None]],
+        scales: tuple[float, ...],
+    ) -> list[tuple[float, str, np.ndarray, np.ndarray | None, np.ndarray, np.ndarray]]:
+        """Precompute scaled templates and 0.5x coarse FFT templates ordered closest to 1.0."""
+        prepared: list[tuple[float, str, np.ndarray, np.ndarray | None, np.ndarray, np.ndarray]] = []
+        ordered_scales = sorted(scales, key=lambda s: abs(s - 1.0))
+        for scale in ordered_scales:
+            for name, tmpl, mask in templates:
+                th, tw = tmpl.shape[:2]
+                sw = max(8, int(round(tw * scale)))
+                sh = max(8, int(round(th * scale)))
+                interp = cv2.INTER_AREA if scale < 1.0 else cv2.INTER_CUBIC
+                scaled = tmpl if scale == 1.0 else cv2.resize(tmpl, (sw, sh), interpolation=interp)
+                scaled_mask = (
+                    None
+                    if mask is None
+                    else (
+                        mask
+                        if scale == 1.0
+                        else cv2.resize(mask, (sw, sh), interpolation=cv2.INTER_NEAREST)
+                    )
+                )
+                filled = _fill_transparent_with_mean(scaled, scaled_mask)
+                c_sw = max(8, int(round(sw * 0.5)))
+                c_sh = max(8, int(round(sh * 0.5)))
+                coarse_half = cv2.resize(filled, (c_sw, c_sh), interpolation=cv2.INTER_AREA)
+                prepared.append((scale, name, scaled, scaled_mask, filled, coarse_half))
+        return prepared
+
     def detect(self, frame: np.ndarray) -> DetectionResult:
         """Find best matching template position and scale on the given screen frame."""
         if frame is None or frame.size == 0:
@@ -99,39 +142,80 @@ class SkipButtonDetector:
         gray = _to_grayscale(frame)
         frame_h, frame_w = gray.shape[:2]
 
+        coarse_factor = 0.5 if frame_w >= 1200 and frame_h >= 600 else 1.0
+        if coarse_factor < 1.0:
+            search_gray = cv2.resize(
+                gray,
+                (int(round(frame_w * coarse_factor)), int(round(frame_h * coarse_factor))),
+                interpolation=cv2.INTER_AREA,
+            )
+        else:
+            search_gray = gray
+        search_h, search_w = search_gray.shape[:2]
+
         best_conf = -1.0
         best_match: tuple[str, float, tuple[int, int], tuple[int, int, int, int]] | None = None
+        early_stop = max(self.threshold, 0.90)
 
-        for name, tmpl, mask in self._templates:
-            th, tw = tmpl.shape[:2]
-            for scale in self.scales:
-                sw = max(8, int(round(tw * scale)))
-                sh = max(8, int(round(th * scale)))
-                if sw >= frame_w or sh >= frame_h:
-                    continue
+        for scale, name, scaled, scaled_mask, filled, coarse_half in self._prepared:
+            sh, sw = scaled.shape[:2]
+            if sw >= frame_w or sh >= frame_h:
+                continue
 
-                interp = cv2.INTER_AREA if scale < 1.0 else cv2.INTER_CUBIC
-                scaled = tmpl if scale == 1.0 else cv2.resize(tmpl, (sw, sh), interpolation=interp)
+            search_tmpl = coarse_half if coarse_factor < 1.0 else filled
+            c_sh, c_sw = search_tmpl.shape[:2]
+            if c_sw >= search_w or c_sh >= search_h:
+                continue
 
-                if mask is not None:
-                    scaled_mask = (
-                        mask
-                        if scale == 1.0
-                        else cv2.resize(mask, (sw, sh), interpolation=cv2.INTER_NEAREST)
-                    )
-                    res = cv2.matchTemplate(
-                        gray, scaled, cv2.TM_CCOEFF_NORMED, mask=scaled_mask
-                    )
-                else:
-                    res = cv2.matchTemplate(gray, scaled, cv2.TM_CCOEFF_NORMED)
+            res = cv2.matchTemplate(search_gray, search_tmpl, cv2.TM_CCOEFF_NORMED)
+            res = np.nan_to_num(res, nan=-1.0, posinf=-1.0, neginf=-1.0)
 
-                res = np.nan_to_num(res, nan=-1.0, posinf=-1.0, neginf=-1.0)
-                _, max_val, _, max_loc = cv2.minMaxLoc(res)
-                if max_val > best_conf:
-                    best_conf = float(max_val)
-                    bbox = (max_loc[0], max_loc[1], sw, sh)
-                    center = (max_loc[0] + sw // 2, max_loc[1] + sh // 2)
-                    best_match = (name, scale, center, bbox)
+            for _ in range(2):
+                _, coarse_val, _, coarse_loc = cv2.minMaxLoc(res)
+                if coarse_val < max(0.35, best_conf - 0.25):
+                    break
+
+                fx = int(round(coarse_loc[0] / coarse_factor))
+                fy = int(round(coarse_loc[1] / coarse_factor))
+                pad = 8
+                x0 = max(0, fx - pad)
+                y0 = max(0, fy - pad)
+                x1 = min(frame_w, fx + sw + pad)
+                y1 = min(frame_h, fy + sh + pad)
+                roi = gray[y0:y1, x0:x1]
+
+                if roi.shape[1] >= sw and roi.shape[0] >= sh:
+                    if scaled_mask is not None:
+                        mres = cv2.matchTemplate(
+                            roi, scaled, cv2.TM_CCOEFF_NORMED, mask=scaled_mask
+                        )
+                    else:
+                        mres = cv2.matchTemplate(roi, scaled, cv2.TM_CCOEFF_NORMED)
+                    mres = np.nan_to_num(mres, nan=-1.0, posinf=-1.0, neginf=-1.0)
+                    _, val, _, mloc = cv2.minMaxLoc(mres)
+                    if val > best_conf:
+                        best_conf = float(val)
+                        lx = x0 + mloc[0]
+                        ly = y0 + mloc[1]
+                        bbox = (lx, ly, sw, sh)
+                        center = (lx + sw // 2, ly + sh // 2)
+                        best_match = (name, scale, center, bbox)
+                        if best_conf >= early_stop:
+                            return DetectionResult(
+                                found=best_conf >= self.threshold,
+                                x=center[0],
+                                y=center[1],
+                                confidence=max(0.0, best_conf),
+                                template=name,
+                                scale=scale,
+                                bbox=bbox,
+                            )
+
+                supp_x0 = max(0, coarse_loc[0] - c_sw // 2)
+                supp_y0 = max(0, coarse_loc[1] - c_sh // 2)
+                supp_x1 = min(res.shape[1], coarse_loc[0] + c_sw // 2 + 1)
+                supp_y1 = min(res.shape[0], coarse_loc[1] + c_sh // 2 + 1)
+                res[supp_y0:supp_y1, supp_x0:supp_x1] = -1.0
 
         if best_match is None:
             return DetectionResult(found=False, confidence=0.0)
