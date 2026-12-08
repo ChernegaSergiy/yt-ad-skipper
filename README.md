@@ -4,9 +4,7 @@
 
 [![CI](https://github.com/ChernegaSergiy/yt-ad-skipper/actions/workflows/ci.yml/badge.svg)](https://github.com/ChernegaSergiy/yt-ad-skipper/actions/workflows/ci.yml)
 
-A Linux desktop daemon that locates the YouTube "Пропустити" / "Skip" button using OpenCV (`TM_CCOEFF_NORMED` across multiple scales) and advertises a local HTTP control server over **mDNS / DNS-SD** (`_yt-skip._tcp.local.`).
-
-> The Android remote client is not included in this repository yet — only the PC server daemon with mDNS transport is implemented.
+A Linux desktop daemon that locates the YouTube "Пропустити" / "Skip" button using OpenCV (`TM_CCOEFF_NORMED` across multiple scales) and advertises a local HTTP control server over **mDNS / DNS-SD** (`_yt-skip._tcp.local.`), paired with a Holo UI Android remote control app in [`android/`](android/).
 
 ## Architecture
 
@@ -53,6 +51,14 @@ python3 tools/capture_templates.py --lang all --out-dir assets
 | `GET /health` | Health check (`{"status": "ok"}`) |
 | `GET /status` | Active backends, loaded templates, mDNS state, and last detection |
 | `POST /skip` | Capture screen, detect the Skip button via OpenCV, and click it |
+
+## Android Client
+
+The Holo UI (`@android:style/Theme.Holo`) Android remote application lives in [`android/`](android/):
+
+- Automatically discovers `_yt-skip._tcp.` daemons on the local Wi-Fi network via Android `NsdManager`, with manual host/port fallback in Settings.
+- Features a minimal Holo remote screen (**Skip Ad**, **Rescan LAN**, **Check Status**), Settings (`PreferenceActivity`), and an About dialog.
+- Builds locally with `cd android && ./gradlew assembleDebug` (and automatically via the `Build Android APK` GitHub Actions workflow).
 
 ## Fedora / Wayland Notes
 
