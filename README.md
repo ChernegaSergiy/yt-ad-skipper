@@ -1,5 +1,7 @@
 # yt-ad-skipper
 
+[![CI](https://github.com/ChernegaSergiy/yt-ad-skipper/actions/workflows/ci.yml/badge.svg)](https://github.com/ChernegaSergiy/yt-ad-skipper/actions/workflows/ci.yml)
+
 A Linux desktop daemon that locates the YouTube "Пропустити" / "Skip" button using OpenCV (`TM_CCOEFF_NORMED` across multiple scales) and advertises a local HTTP control server over **mDNS / DNS-SD** (`_yt-skip._tcp.local.`).
 
 > The Android remote client is not included in this repository yet — only the PC server daemon with mDNS transport is implemented.
