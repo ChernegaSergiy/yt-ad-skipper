@@ -27,7 +27,11 @@ from yt_skipper.mdns import (
     encode_txt_records,
 )
 from yt_skipper.portal import extract_bgr_frame, scale_coordinates
-from yt_skipper.server import SkipperController, create_server
+from yt_skipper.server import (
+    DualStackSkipperHTTPServer,
+    SkipperController,
+    create_server,
+)
 
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -281,6 +285,32 @@ class HTTPServerTests(unittest.TestCase):
             self.assertIn(struct.pack("!H", bound_port), pkt)
         finally:
             srv.server_close()
+
+    def test_wildcard_server_accepts_ipv4_and_ipv6(self) -> None:
+        detector = SkipButtonDetector(templates_dir=ASSETS_DIR, threshold=0.75)
+        stub_capturer = _StubCapturer(make_synthetic_frame(seed=13, bright=True))
+        ctrl = SkipperController(
+            detector=detector,
+            capturer=stub_capturer,  # type: ignore[arg-type]
+            clicker=MouseClicker(dry_run=True),
+        )
+        srv = create_server("0.0.0.0", 0, controller=ctrl, quiet=True)
+        thread = threading.Thread(target=srv.serve_forever, daemon=True)
+        thread.start()
+        try:
+            port = srv.server_port
+            with urlopen(f"http://127.0.0.1:{port}/health", timeout=3) as resp:
+                self.assertEqual(resp.status, 200)
+                self.assertEqual(json.loads(resp.read()), {"status": "ok"})
+
+            if isinstance(srv, DualStackSkipperHTTPServer):
+                with urlopen(f"http://[::1]:{port}/health", timeout=3) as resp6:
+                    self.assertEqual(resp6.status, 200)
+                    self.assertEqual(json.loads(resp6.read()), {"status": "ok"})
+        finally:
+            srv.shutdown()
+            srv.server_close()
+            thread.join(timeout=2)
 
 
 class WaylandPortalHelpersTests(unittest.TestCase):
