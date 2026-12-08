@@ -8,8 +8,10 @@
     <string name="target_manual">Ручний хост</string>
 
     <string name="status_searching_mdns">Пошук %s у локальній мережі Wi-Fi...</string>
+    <string name="status_searching_named_mdns">Пошук \"%s\" через mDNS...</string>
     <string name="status_mdns_connected">mDNS: %s</string>
     <string name="status_manual_mode">Ручна адреса: %s</string>
+    <string name="status_manual_port_required">Укажіть порт (&gt; 0) у Налаштуваннях</string>
     <string name="status_mdns_disabled">mDNS вимкнено, а ручний хост не задано</string>
     <string name="status_mdns_error">Помилка mDNS: %s</string>
 
@@ -28,8 +30,7 @@
     <string name="result_daemon_dry_run">dry-run</string>
     <string name="result_daemon_live">активний</string>
 
-    <string name="dialog_select_host_title">Виберіть цільовий ПК</string>
-    <string name="toast_no_target">ПК ще не знайдено. Зачекайте на mDNS або вкажіть хост у Налаштуваннях.</string>
+    <string name="toast_no_target">ПК ще не знайдено. Зачекайте на mDNS або вкажіть хост і порт у Налаштуваннях.</string>
     <string name="toast_action_debug">%s</string>
 
     <string name="menu_about">Про додаток</string>
@@ -48,11 +49,14 @@
     <string name="pref_service_type_title">Тип сервісу mDNS</string>
     <string name="pref_service_type_summary">Тип DNS-SD сервісу, який публікує ПК (за замовчуванням: _yt-skip._tcp.)</string>
 
+    <string name="pref_service_name_title">Ім\'я ПК (mDNS)</string>
+    <string name="pref_service_name_summary">Фільтр за іменем сервісу, якщо в мережі кілька ПК (порожньо = перший знайдений)</string>
+
     <string name="pref_manual_host_title">Ручний хост / IP</string>
     <string name="pref_manual_host_summary">Резервна IP-адреса або ім\'я хоста, якщо mDNS недоступний</string>
 
-    <string name="pref_manual_port_title">Ручний порт</string>
-    <string name="pref_manual_port_summary">Порт для ручного підключення (за замовчуванням: 8765)</string>
+    <string name="pref_manual_port_title">Порт (0 = авто з mDNS)</string>
+    <string name="pref_manual_port_summary">0 — порт береться з mDNS; 1-65535 — примусовий або ручний порт</string>
 
     <string name="pref_timeout_title">Тайм-аут запиту (мс)</string>
     <string name="pref_timeout_summary">Тайм-аут підключення та читання HTTP у мілісекундах (за замовчуванням: 3000)</string>

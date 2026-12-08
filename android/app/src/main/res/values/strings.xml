@@ -8,8 +8,10 @@
     <string name="target_manual">Manual Host</string>
 
     <string name="status_searching_mdns">Discovering %s on local Wi-Fi...</string>
+    <string name="status_searching_named_mdns">Searching for \"%s\" via mDNS...</string>
     <string name="status_mdns_connected">mDNS: %s</string>
     <string name="status_manual_mode">Manual endpoint: %s</string>
+    <string name="status_manual_port_required">Set Port (&gt; 0) in Settings for manual host</string>
     <string name="status_mdns_disabled">mDNS disabled and manual host is empty</string>
     <string name="status_mdns_error">mDNS error: %s</string>
 
@@ -28,8 +30,7 @@
     <string name="result_daemon_dry_run">dry-run</string>
     <string name="result_daemon_live">live</string>
 
-    <string name="dialog_select_host_title">Select Target PC</string>
-    <string name="toast_no_target">No PC found yet. Wait for mDNS or set Manual Host in Settings.</string>
+    <string name="toast_no_target">No PC found yet. Wait for mDNS or set Manual Host and Port in Settings.</string>
     <string name="toast_action_debug">%s</string>
 
     <string name="menu_about">About</string>
@@ -48,11 +49,14 @@
     <string name="pref_service_type_title">mDNS Service Type</string>
     <string name="pref_service_type_summary">DNS-SD service type advertised by the PC daemon (default: _yt-skip._tcp.)</string>
 
+    <string name="pref_service_name_title">Target PC Name (mDNS)</string>
+    <string name="pref_service_name_summary">Filter by advertised mDNS name when multiple PCs are on Wi-Fi (empty = first found)</string>
+
     <string name="pref_manual_host_title">Manual Host / IP</string>
     <string name="pref_manual_host_summary">Optional fallback IP or hostname when mDNS is unavailable</string>
 
-    <string name="pref_manual_port_title">Manual Port</string>
-    <string name="pref_manual_port_summary">Port used with Manual Host (default: 8765)</string>
+    <string name="pref_manual_port_title">Port (0 = Auto via mDNS)</string>
+    <string name="pref_manual_port_summary">0 uses the port advertised by mDNS; 1-65535 overrides it or sets the manual port</string>
 
     <string name="pref_timeout_title">Request Timeout (ms)</string>
     <string name="pref_timeout_summary">HTTP connect and read timeout in milliseconds (default: 3000)</string>
