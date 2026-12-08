@@ -8,7 +8,7 @@ android {
 
     defaultConfig {
         applicationId "com.chernegasergiy.ytskipper"
-        minSdk 19
+        minSdk 33
         targetSdk 34
         versionCode 1
         versionName "0.1.0"

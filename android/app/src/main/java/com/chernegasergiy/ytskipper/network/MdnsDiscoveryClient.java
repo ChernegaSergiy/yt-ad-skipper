@@ -4,7 +4,6 @@ import android.content.Context;
 import android.net.nsd.NsdManager;
 import android.net.nsd.NsdServiceInfo;
 import android.net.wifi.WifiManager;
-import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 
@@ -184,13 +183,11 @@ public class MdnsDiscoveryClient {
     }
 
     private static String extractSkipPath(NsdServiceInfo serviceInfo) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-            Map<String, byte[]> attrs = serviceInfo.getAttributes();
-            if (attrs != null && attrs.containsKey("path")) {
-                byte[] raw = attrs.get("path");
-                if (raw != null && raw.length > 0) {
-                    return new String(raw, StandardCharsets.UTF_8);
-                }
+        Map<String, byte[]> attrs = serviceInfo.getAttributes();
+        if (attrs != null && attrs.containsKey("path")) {
+            byte[] raw = attrs.get("path");
+            if (raw != null && raw.length > 0) {
+                return new String(raw, StandardCharsets.UTF_8);
             }
         }
         return "/skip";

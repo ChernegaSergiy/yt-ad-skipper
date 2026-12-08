@@ -6,10 +6,7 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
-import android.media.AudioAttributes;
-import android.os.Build;
 import android.os.Bundle;
-import android.os.CombinedVibration;
 import android.os.VibrationAttributes;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
@@ -88,11 +85,7 @@ public class MainActivity extends Activity implements MdnsDiscoveryClient.Listen
     protected void onStart() {
         super.onStart();
         IntentFilter filter = new IntentFilter(SettingsActivity.ACTION_SETTINGS_CHANGED);
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(settingsReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
-        } else {
-            registerReceiver(settingsReceiver, filter);
-        }
+        registerReceiver(settingsReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
         applyPreferencesAndRestartDiscovery();
     }
 
@@ -310,65 +303,21 @@ public class MainActivity extends Activity implements MdnsDiscoveryClient.Listen
         });
     }
 
-    @SuppressWarnings("deprecation")
     private void performHapticFeedbackIfEnabled(View sourceView) {
         if (!settings.isHapticEnabled()) {
             return;
         }
         try {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                VibratorManager vibratorManager =
-                    (VibratorManager) getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
-                if (vibratorManager != null) {
-                    Vibrator defaultVibrator = vibratorManager.getDefaultVibrator();
-                    if (defaultVibrator != null && defaultVibrator.hasVibrator()) {
-                        VibrationEffect effect =
-                            VibrationEffect.createOneShot(50L, VibrationEffect.DEFAULT_AMPLITUDE);
-                        VibrationAttributes attributes =
-                            VibrationAttributes.createForUsage(VibrationAttributes.USAGE_ALARM);
-                        defaultVibrator.vibrate(effect, attributes);
-                        return;
-                    }
-                }
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                VibratorManager vibratorManager =
-                    (VibratorManager) getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
-                if (vibratorManager != null) {
-                    Vibrator defaultVibrator = vibratorManager.getDefaultVibrator();
-                    if (defaultVibrator != null && defaultVibrator.hasVibrator()) {
-                        VibrationEffect effect =
-                            VibrationEffect.createOneShot(50L, VibrationEffect.DEFAULT_AMPLITUDE);
-                        VibrationAttributes attributes = new VibrationAttributes.Builder()
-                            .setUsage(VibrationAttributes.USAGE_ALARM)
-                            .build();
-                        vibratorManager.vibrate(
-                            CombinedVibration.createParallel(effect),
-                            attributes
-                        );
-                        return;
-                    }
-                }
-            } else {
-                Vibrator vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
-                if (vibrator != null && vibrator.hasVibrator()) {
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                        AudioAttributes audioAttributes = new AudioAttributes.Builder()
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                            .setUsage(AudioAttributes.USAGE_ALARM)
-                            .build();
-                        vibrator.vibrate(
-                            VibrationEffect.createOneShot(50L, VibrationEffect.DEFAULT_AMPLITUDE),
-                            audioAttributes
-                        );
-                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
-                        AudioAttributes audioAttributes = new AudioAttributes.Builder()
-                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                            .setUsage(AudioAttributes.USAGE_ALARM)
-                            .build();
-                        vibrator.vibrate(50L, audioAttributes);
-                    } else {
-                        vibrator.vibrate(50L);
-                    }
+            VibratorManager vibratorManager =
+                (VibratorManager) getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+            if (vibratorManager != null) {
+                Vibrator defaultVibrator = vibratorManager.getDefaultVibrator();
+                if (defaultVibrator != null && defaultVibrator.hasVibrator()) {
+                    VibrationEffect effect =
+                        VibrationEffect.createOneShot(50L, VibrationEffect.DEFAULT_AMPLITUDE);
+                    VibrationAttributes attributes =
+                        VibrationAttributes.createForUsage(VibrationAttributes.USAGE_ALARM);
+                    defaultVibrator.vibrate(effect, attributes);
                     return;
                 }
             }
