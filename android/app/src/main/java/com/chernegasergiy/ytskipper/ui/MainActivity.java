@@ -6,12 +6,18 @@ import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
+import android.media.AudioAttributes;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.CombinedVibration;
+import android.os.VibrationAttributes;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
+import android.os.VibratorManager;
+import android.view.HapticFeedbackConstants;
 import android.view.Menu;
 import android.view.MenuItem;
+import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.TextView;
@@ -253,7 +259,7 @@ public class MainActivity extends Activity implements MdnsDiscoveryClient.Listen
             return;
         }
 
-        performHapticFeedbackIfEnabled();
+        performHapticFeedbackIfEnabled(btnSkipAd);
         btnSkipAd.setEnabled(false);
         tvLastResult.setText(R.string.result_sending);
 
@@ -305,18 +311,67 @@ public class MainActivity extends Activity implements MdnsDiscoveryClient.Listen
     }
 
     @SuppressWarnings("deprecation")
-    private void performHapticFeedbackIfEnabled() {
+    private void performHapticFeedbackIfEnabled(View sourceView) {
         if (!settings.isHapticEnabled()) {
             return;
         }
-        Vibrator vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
-        if (vibrator == null || !vibrator.hasVibrator()) {
-            return;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                VibratorManager vibratorManager =
+                    (VibratorManager) getSystemService(Context.VIBRATOR_MANAGER_SERVICE);
+                if (vibratorManager != null) {
+                    Vibrator defaultVibrator = vibratorManager.getDefaultVibrator();
+                    if (defaultVibrator != null && defaultVibrator.hasVibrator()) {
+                        VibrationEffect effect =
+                            VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK);
+                        VibrationAttributes attributes = new VibrationAttributes.Builder()
+                            .setUsage(VibrationAttributes.USAGE_TOUCH)
+                            .build();
+                        vibratorManager.vibrate(
+                            CombinedVibration.createParallel(effect),
+                            attributes
+                        );
+                        return;
+                    }
+                }
+            } else {
+                Vibrator vibrator = (Vibrator) getSystemService(Context.VIBRATOR_SERVICE);
+                if (vibrator != null && vibrator.hasVibrator()) {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        AudioAttributes audioAttributes = new AudioAttributes.Builder()
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                            .build();
+                        vibrator.vibrate(
+                            VibrationEffect.createPredefined(VibrationEffect.EFFECT_HEAVY_CLICK),
+                            audioAttributes
+                        );
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        AudioAttributes audioAttributes = new AudioAttributes.Builder()
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                            .build();
+                        vibrator.vibrate(
+                            VibrationEffect.createOneShot(35L, VibrationEffect.DEFAULT_AMPLITUDE),
+                            audioAttributes
+                        );
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                        AudioAttributes audioAttributes = new AudioAttributes.Builder()
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                            .setUsage(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION)
+                            .build();
+                        vibrator.vibrate(35L, audioAttributes);
+                    } else {
+                        vibrator.vibrate(35L);
+                    }
+                    return;
+                }
+            }
+        } catch (RuntimeException ignored) {
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            vibrator.vibrate(VibrationEffect.createOneShot(35L, VibrationEffect.DEFAULT_AMPLITUDE));
-        } else {
-            vibrator.vibrate(35L);
+
+        if (sourceView != null) {
+            sourceView.performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY);
         }
     }
 
