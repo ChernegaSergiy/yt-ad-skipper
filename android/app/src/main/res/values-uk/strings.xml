@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">YT Ad Skipper</string>
+
+    <string name="main_header_target">Цільовий ПК (mDNS)</string>
+    <string name="target_searching">Пошук...</string>
+    <string name="target_none">ПК не вибрано</string>
+    <string name="target_manual">Ручний хост</string>
+
+    <string name="status_searching_mdns">Пошук %s у локальній мережі Wi-Fi...</string>
+    <string name="status_mdns_connected">mDNS: %s</string>
+    <string name="status_manual_mode">Ручна адреса: %s</string>
+    <string name="status_mdns_disabled">mDNS вимкнено, а ручний хост не задано</string>
+    <string name="status_mdns_error">Помилка mDNS: %s</string>
+
+    <string name="action_skip_ad">Пропустити</string>
+    <string name="action_rescan">Оновити LAN</string>
+    <string name="action_check_status">Статус ПК</string>
+
+    <string name="result_idle">Готово до надсилання команди</string>
+    <string name="result_sending">Надсилання запиту...</string>
+    <string name="result_checking_status">Перевірка статусу демона...</string>
+    <string name="result_skipped">Пропущено (%1$s, %2$d%%)</string>
+    <string name="result_dry_run_match">Тест-збіг (%1$s, %2$d%%)</string>
+    <string name="result_not_found">Кнопку пропуску на екрані не знайдено</string>
+    <string name="result_error">Помилка запиту: %s</string>
+    <string name="result_daemon_status">Демон v%1$s (%2$s, пропусків: %3$d)</string>
+    <string name="result_daemon_dry_run">dry-run</string>
+    <string name="result_daemon_live">активний</string>
+
+    <string name="dialog_select_host_title">Виберіть цільовий ПК</string>
+    <string name="toast_no_target">ПК ще не знайдено. Зачекайте на mDNS або вкажіть хост у Налаштуваннях.</string>
+    <string name="toast_action_debug">%s</string>
+
+    <string name="menu_about">Про додаток</string>
+    <string name="menu_settings">Налаштування</string>
+
+    <string name="about_title">Про програму</string>
+    <string name="about_message">YT Ad Skipper\n\nПульт керування для десктопного демона YT Ad Skipper через mDNS та HTTP.\n\nАвтор: Сергій Чернега\nЛіцензія: CSSM Unlimited License v2.0</string>
+
+    <string name="pref_cat_connection">З\'єднання та mDNS</string>
+    <string name="pref_cat_remote">Пульт керування</string>
+    <string name="pref_cat_developer">Опції розробника</string>
+
+    <string name="pref_use_mdns_title">Пошук ПК через mDNS</string>
+    <string name="pref_use_mdns_summary">Автоматично знаходити демон YT Ad Skipper у локальній мережі Wi-Fi</string>
+
+    <string name="pref_service_type_title">Тип сервісу mDNS</string>
+    <string name="pref_service_type_summary">Тип DNS-SD сервісу, який публікує ПК (за замовчуванням: _yt-skip._tcp.)</string>
+
+    <string name="pref_manual_host_title">Ручний хост / IP</string>
+    <string name="pref_manual_host_summary">Резервна IP-адреса або ім\'я хоста, якщо mDNS недоступний</string>
+
+    <string name="pref_manual_port_title">Ручний порт</string>
+    <string name="pref_manual_port_summary">Порт для ручного підключення (за замовчуванням: 8765)</string>
+
+    <string name="pref_timeout_title">Тайм-аут запиту (мс)</string>
+    <string name="pref_timeout_summary">Тайм-аут підключення та читання HTTP у мілісекундах (за замовчуванням: 3000)</string>
+
+    <string name="pref_haptic_title">Вібровідгук</string>
+    <string name="pref_haptic_summary">Коротка вібрація під час натискання кнопки пропуску</string>
+
+    <string name="pref_keep_screen_on_title">Не вимикати екран</string>
+    <string name="pref_keep_screen_on_summary">Тримати екран увімкненим, поки відкрито пульт керування</string>
+
+    <string name="pref_debug_title">Налагоджувальні сповіщення</string>
+    <string name="pref_debug_summary">Показувати спливаюче повідомлення з деталями відповіді HTTP</string>
+</resources>

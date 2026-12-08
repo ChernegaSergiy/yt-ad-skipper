@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">YT Ad Skipper</string>
+
+    <string name="main_header_target">Target PC (mDNS)</string>
+    <string name="target_searching">Searching...</string>
+    <string name="target_none">No PC Selected</string>
+    <string name="target_manual">Manual Host</string>
+
+    <string name="status_searching_mdns">Discovering %s on local Wi-Fi...</string>
+    <string name="status_mdns_connected">mDNS: %s</string>
+    <string name="status_manual_mode">Manual endpoint: %s</string>
+    <string name="status_mdns_disabled">mDNS disabled and manual host is empty</string>
+    <string name="status_mdns_error">mDNS error: %s</string>
+
+    <string name="action_skip_ad">Skip Ad</string>
+    <string name="action_rescan">Rescan LAN</string>
+    <string name="action_check_status">Check Status</string>
+
+    <string name="result_idle">Ready to send skip command</string>
+    <string name="result_sending">Sending skip request...</string>
+    <string name="result_checking_status">Checking daemon status...</string>
+    <string name="result_skipped">Skipped (%1$s, %2$d%%)</string>
+    <string name="result_dry_run_match">Dry-run match (%1$s, %2$d%%)</string>
+    <string name="result_not_found">Skip button not found on screen</string>
+    <string name="result_error">Request failed: %s</string>
+    <string name="result_daemon_status">Daemon v%1$s (%2$s, skips: %3$d)</string>
+    <string name="result_daemon_dry_run">dry-run</string>
+    <string name="result_daemon_live">live</string>
+
+    <string name="dialog_select_host_title">Select Target PC</string>
+    <string name="toast_no_target">No PC found yet. Wait for mDNS or set Manual Host in Settings.</string>
+    <string name="toast_action_debug">%s</string>
+
+    <string name="menu_about">About</string>
+    <string name="menu_settings">Settings</string>
+
+    <string name="about_title">About</string>
+    <string name="about_message">YT Ad Skipper\n\nRemote control client for the YT Ad Skipper desktop daemon using mDNS discovery and HTTP.\n\nAuthor: Serhii Cherneha\nLicense: CSSM Unlimited License v2.0</string>
+
+    <string name="pref_cat_connection">Connection &amp; mDNS</string>
+    <string name="pref_cat_remote">Remote Control</string>
+    <string name="pref_cat_developer">Developer Options</string>
+
+    <string name="pref_use_mdns_title">Discover PC via mDNS</string>
+    <string name="pref_use_mdns_summary">Automatically locate the YT Ad Skipper daemon on the local Wi-Fi network</string>
+
+    <string name="pref_service_type_title">mDNS Service Type</string>
+    <string name="pref_service_type_summary">DNS-SD service type advertised by the PC daemon (default: _yt-skip._tcp.)</string>
+
+    <string name="pref_manual_host_title">Manual Host / IP</string>
+    <string name="pref_manual_host_summary">Optional fallback IP or hostname when mDNS is unavailable</string>
+
+    <string name="pref_manual_port_title">Manual Port</string>
+    <string name="pref_manual_port_summary">Port used with Manual Host (default: 8765)</string>
+
+    <string name="pref_timeout_title">Request Timeout (ms)</string>
+    <string name="pref_timeout_summary">HTTP connect and read timeout in milliseconds (default: 3000)</string>
+
+    <string name="pref_haptic_title">Haptic Feedback</string>
+    <string name="pref_haptic_summary">Vibrate briefly when pressing Skip Ad</string>
+
+    <string name="pref_keep_screen_on_title">Keep Screen On</string>
+    <string name="pref_keep_screen_on_summary">Prevent screen sleep while the remote control screen is open</string>
+
+    <string name="pref_debug_title">Debug Toasts</string>
+    <string name="pref_debug_summary">Show a popup toast with HTTP response details</string>
+</resources>
