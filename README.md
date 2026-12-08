@@ -79,8 +79,6 @@ The Holo UI (`@android:style/Theme.Holo`) Android remote application lives in [`
   </tr>
 </table>
 
-<p align="center"><img src="docs/screenshots/android-landscape.png" width="640" alt="Landscape layout"><br>Landscape layout</p>
-
 ## Fedora / Wayland Notes
 
 - On GNOME Wayland, both screen capture and mouse clicks run natively without root/sudo through the **XDG Desktop Portal** (`ScreenCast` + `RemoteDesktop` + PipeWire via PyGObject/GStreamer), saving a persistent restore token under `~/.cache/yt-ad-skipper/portal_restore_token` after first approval.
