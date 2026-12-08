@@ -29,7 +29,7 @@ A Linux desktop daemon that locates the YouTube "Пропустити" / "Skip" 
 
 ## Quick Start
 
-Start the daemon (advertises `_yt-skip._tcp` on the LAN on port `8765`):
+Start the daemon (binds an auto-assigned free port by default and advertises it via `_yt-skip._tcp` on the LAN; pass `--port <N>` to pin a specific port):
 
 ```bash
 python3 main.py --dry-run
