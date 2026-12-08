@@ -15,6 +15,7 @@ from urllib.request import Request, urlopen
 import cv2
 import numpy as np
 
+import main as skipper_cli
 from yt_skipper.clicker import MouseClicker
 from yt_skipper.detector import SkipButtonDetector
 from yt_skipper.mdns import (
@@ -243,6 +244,41 @@ class HTTPServerTests(unittest.TestCase):
             srv.shutdown()
             srv.server_close()
             thread.join(timeout=2)
+
+    def test_default_cli_port_zero_binds_and_advertises_actual_port(self) -> None:
+        args = skipper_cli.build_parser().parse_args([])
+        self.assertEqual(args.port, 0)
+
+        detector = SkipButtonDetector(templates_dir=ASSETS_DIR, threshold=0.75)
+        stub_capturer = _StubCapturer(make_synthetic_frame(seed=11, bright=False))
+        ctrl = SkipperController(
+            detector=detector,
+            capturer=stub_capturer,  # type: ignore[arg-type]
+            clicker=MouseClicker(dry_run=True),
+        )
+        srv = create_server("127.0.0.1", args.port, controller=ctrl, quiet=True)
+        try:
+            bound_port = srv.server_port
+            self.assertGreater(bound_port, 0)
+            mdns = MDNSAdvertiser(
+                service_name="ephemeral-test",
+                port=bound_port,
+                backend="none",
+                ip_address="127.0.0.1",
+            )
+            ctrl.mdns = mdns
+            self.assertEqual(ctrl.status()["mdns"]["port"], bound_port)
+            pkt = build_mdns_announcement(
+                service_name="ephemeral-test",
+                service_type="_yt-skip._tcp",
+                hostname="fedora-box",
+                ip_address="127.0.0.1",
+                port=bound_port,
+                txt={"path": "/skip"},
+            )
+            self.assertIn(struct.pack("!H", bound_port), pkt)
+        finally:
+            srv.server_close()
 
 
 if __name__ == "__main__":
