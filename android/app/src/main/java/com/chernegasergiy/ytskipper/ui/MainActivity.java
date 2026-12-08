@@ -23,8 +23,8 @@ import com.chernegasergiy.ytskipper.data.SettingsRepository;
 import com.chernegasergiy.ytskipper.network.MdnsDiscoveryClient;
 import com.chernegasergiy.ytskipper.network.SkipperApiClient;
 
-import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 
 public class MainActivity extends Activity implements MdnsDiscoveryClient.Listener {
     private SettingsRepository settings;
@@ -38,7 +38,6 @@ public class MainActivity extends Activity implements MdnsDiscoveryClient.Listen
     private Button btnRescan;
     private Button btnCheckStatus;
 
-    private final List<DiscoveredHost> discoveredHosts = new ArrayList<>();
     private DiscoveredHost selectedHost;
     private boolean mdnsErrorActive = false;
     private String lastMdnsError = "";
@@ -72,7 +71,6 @@ public class MainActivity extends Activity implements MdnsDiscoveryClient.Listen
             getActionBar().setTitle(R.string.app_name);
         }
 
-        tvTargetName.setOnClickListener(v -> showHostPickerIfMultiple());
         btnSkipAd.setOnClickListener(v -> triggerSkipAd());
         btnRescan.setOnClickListener(v -> applyPreferencesAndRestartDiscovery());
         btnCheckStatus.setOnClickListener(v -> requestDaemonStatus());
@@ -122,7 +120,6 @@ public class MainActivity extends Activity implements MdnsDiscoveryClient.Listen
         applyKeepScreenOn();
         mdnsErrorActive = false;
         lastMdnsError = "";
-        discoveredHosts.clear();
 
         if (settings.isMdnsEnabled()) {
             selectedHost = null;
@@ -137,11 +134,12 @@ public class MainActivity extends Activity implements MdnsDiscoveryClient.Listen
 
     private void selectManualFallbackIfConfigured() {
         String host = settings.getManualHost();
-        if (!host.isEmpty()) {
+        int port = settings.getManualPort();
+        if (!host.isEmpty() && port > 0) {
             selectedHost = new DiscoveredHost(
                 getString(R.string.target_manual),
                 host,
-                settings.getManualPort(),
+                port,
                 "/skip",
                 true
             );
@@ -150,8 +148,43 @@ public class MainActivity extends Activity implements MdnsDiscoveryClient.Listen
         }
     }
 
+    private DiscoveredHost applyPortOverride(DiscoveredHost host) {
+        int overridePort = settings.getManualPort();
+        if (overridePort > 0 && overridePort != host.port) {
+            return new DiscoveredHost(
+                host.serviceName,
+                host.host,
+                overridePort,
+                host.skipPath,
+                host.manual
+            );
+        }
+        return host;
+    }
+
+    private static DiscoveredHost findMatchingHost(List<DiscoveredHost> hosts, String filter) {
+        if (hosts.isEmpty()) {
+            return null;
+        }
+        if (filter.isEmpty()) {
+            return hosts.get(0);
+        }
+        String needle = filter.toLowerCase(Locale.US);
+        for (DiscoveredHost h : hosts) {
+            if (h.serviceName.toLowerCase(Locale.US).equals(needle)) {
+                return h;
+            }
+        }
+        for (DiscoveredHost h : hosts) {
+            if (h.serviceName.toLowerCase(Locale.US).contains(needle)) {
+                return h;
+            }
+        }
+        return null;
+    }
+
     private void updateTargetUi() {
-        if (selectedHost == null && !settings.getManualHost().isEmpty() && mdnsErrorActive) {
+        if (selectedHost == null && mdnsErrorActive) {
             selectManualFallbackIfConfigured();
         }
 
@@ -173,37 +206,25 @@ public class MainActivity extends Activity implements MdnsDiscoveryClient.Listen
             tvConnectionStatus.setText(getString(R.string.status_mdns_error, lastMdnsError));
         } else if (settings.isMdnsEnabled()) {
             tvTargetName.setText(R.string.target_searching);
-            tvConnectionStatus.setText(getString(R.string.status_searching_mdns, settings.getServiceType()));
+            String filter = settings.getTargetServiceName();
+            if (!filter.isEmpty()) {
+                tvConnectionStatus.setText(getString(R.string.status_searching_named_mdns, filter));
+            } else {
+                tvConnectionStatus.setText(getString(R.string.status_searching_mdns, settings.getServiceType()));
+            }
         } else {
             tvTargetName.setText(R.string.target_none);
-            tvConnectionStatus.setText(R.string.status_mdns_disabled);
+            if (!settings.getManualHost().isEmpty() && settings.getManualPort() == 0) {
+                tvConnectionStatus.setText(R.string.status_manual_port_required);
+            } else {
+                tvConnectionStatus.setText(R.string.status_mdns_disabled);
+            }
         }
 
         if (getActionBar() != null) {
             getActionBar().setSubtitle(null);
         }
-        btnSkipAd.setEnabled(!settings.getManualHost().isEmpty());
-    }
-
-    private void showHostPickerIfMultiple() {
-        if (discoveredHosts.size() <= 1) {
-            return;
-        }
-        String[] items = new String[discoveredHosts.size()];
-        for (int i = 0; i < discoveredHosts.size(); i++) {
-            DiscoveredHost h = discoveredHosts.get(i);
-            items[i] = h.displayName() + " (" + h.endpoint() + ")";
-        }
-        new AlertDialog.Builder(this)
-            .setTitle(R.string.dialog_select_host_title)
-            .setItems(items, (dialog, which) -> {
-                if (which >= 0 && which < discoveredHosts.size()) {
-                    selectedHost = discoveredHosts.get(which);
-                    updateTargetUi();
-                    requestDaemonStatus();
-                }
-            })
-            .show();
+        btnSkipAd.setEnabled(resolveActiveTarget() != null);
     }
 
     private DiscoveredHost resolveActiveTarget() {
@@ -211,11 +232,12 @@ public class MainActivity extends Activity implements MdnsDiscoveryClient.Listen
             return selectedHost;
         }
         String manualHost = settings.getManualHost();
-        if (!manualHost.isEmpty()) {
+        int manualPort = settings.getManualPort();
+        if (!manualHost.isEmpty() && manualPort > 0) {
             return new DiscoveredHost(
                 getString(R.string.target_manual),
                 manualHost,
-                settings.getManualPort(),
+                manualPort,
                 "/skip",
                 true
             );
@@ -311,25 +333,16 @@ public class MainActivity extends Activity implements MdnsDiscoveryClient.Listen
 
     @Override
     public void onHostsUpdated(List<DiscoveredHost> hosts) {
-        discoveredHosts.clear();
-        discoveredHosts.addAll(hosts);
         mdnsErrorActive = false;
-
-        if (discoveredHosts.isEmpty()) {
-            if (selectedHost == null || !selectedHost.manual) {
+        String filter = settings.getTargetServiceName();
+        DiscoveredHost match = findMatchingHost(hosts, filter);
+        if (match != null) {
+            selectedHost = applyPortOverride(match);
+        } else {
+            selectedHost = null;
+            if (filter.isEmpty()) {
                 selectManualFallbackIfConfigured();
             }
-        } else {
-            DiscoveredHost kept = null;
-            if (selectedHost != null && !selectedHost.manual) {
-                for (DiscoveredHost h : discoveredHosts) {
-                    if (h.serviceName.equals(selectedHost.serviceName)) {
-                        kept = h;
-                        break;
-                    }
-                }
-            }
-            selectedHost = kept != null ? kept : discoveredHosts.get(0);
         }
         updateTargetUi();
     }
