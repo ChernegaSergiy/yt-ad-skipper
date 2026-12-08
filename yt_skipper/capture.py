@@ -8,9 +8,12 @@ from pathlib import Path
 import shutil
 import subprocess
 import tempfile
+from typing import Any
 
 import cv2
 import numpy as np
+
+from yt_skipper.portal import WaylandPortalSession, is_portal_available
 
 
 def detect_session_type() -> str:
@@ -34,6 +37,7 @@ class ScreenCapturer:
 
     VALID_BACKENDS = (
         "auto",
+        "portal",
         "file",
         "gnome-dbus",
         "grim",
@@ -42,15 +46,29 @@ class ScreenCapturer:
         "pil",
     )
 
-    def __init__(self, backend: str = "auto", image_path: Path | str | None = None) -> None:
+    def __init__(
+        self,
+        backend: str = "auto",
+        image_path: Path | str | None = None,
+        portal_session: Any | None = None,
+    ) -> None:
         if backend not in self.VALID_BACKENDS:
             raise ValueError(f"Unsupported capture backend: {backend}")
         self.requested_backend = backend
         self.image_path = Path(image_path) if image_path else None
-        self.active_backend = self._resolve_backend(backend, self.image_path)
+        self._portal_session = portal_session
+        self._owns_portal_session = False
+        self.active_backend = self._resolve_backend(
+            backend, self.image_path, portal_session=portal_session
+        )
 
     @classmethod
-    def _resolve_backend(cls, backend: str, image_path: Path | None) -> str:
+    def _resolve_backend(
+        cls,
+        backend: str,
+        image_path: Path | None,
+        portal_session: Any | None = None,
+    ) -> str:
         if image_path is not None or backend == "file":
             return "file"
         if backend != "auto":
@@ -58,6 +76,8 @@ class ScreenCapturer:
 
         session = detect_session_type()
         if session == "wayland":
+            if portal_session is not None or is_portal_available():
+                return "portal"
             if shutil.which("grim"):
                 return "grim"
             if shutil.which("gdbus"):
@@ -78,6 +98,12 @@ class ScreenCapturer:
     def capture(self) -> np.ndarray:
         """Capture current frame and return OpenCV BGR array."""
         backend = self.active_backend
+        if backend == "portal":
+            if self._portal_session is None:
+                self._portal_session = WaylandPortalSession(enable_input=False)
+                self._owns_portal_session = True
+            return self._portal_session.capture()
+
         if backend == "file":
             if self.image_path is None:
                 raise RuntimeError("Capture backend 'file' requires image_path.")
@@ -104,9 +130,16 @@ class ScreenCapturer:
             return self._capture_via_subprocess(backend)
 
         raise RuntimeError(
-            "No screen capture backend available. Install 'grim', 'gnome-screenshot', "
-            "'mss', or run on GNOME Shell with 'gdbus' / pass '--once-image'."
+            "No screen capture backend available. Install 'PyGObject'/'GStreamer', "
+            "'grim', 'gnome-screenshot', 'mss', or pass '--once-image'."
         )
+
+    def close(self) -> None:
+        """Release internally created portal resources, if any."""
+        if self._owns_portal_session and self._portal_session is not None:
+            self._portal_session.close()
+            self._portal_session = None
+            self._owns_portal_session = False
 
     @staticmethod
     def _capture_via_subprocess(backend: str) -> np.ndarray:
