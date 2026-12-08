@@ -154,6 +154,7 @@ public class MainActivity extends Activity implements MdnsDiscoveryClient.Listen
             return new DiscoveredHost(
                 host.serviceName,
                 host.host,
+                host.address,
                 overridePort,
                 host.skipPath,
                 host.manual
