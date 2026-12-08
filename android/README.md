@@ -13,7 +13,7 @@ A Holo UI (`@android:style/Theme.Holo`) Android remote control client for the `y
 ## Components
 
 - **ui**
-  - **MainActivity** — Holo UI remote screen with target PC status, **Skip Ad** trigger, host picker dialog when multiple PCs are found, **Rescan LAN**, **Check Status**, Settings launch, and About dialog
+  - **MainActivity** — Holo UI remote screen with target PC status, **Skip Ad** trigger, **Rescan LAN**, **Check Status**, Settings launch, and About dialog
   - **SettingsActivity** — Holo `PreferenceActivity` managing preferences and broadcasting updates to `MainActivity`
 - **network**
   - **MdnsDiscoveryClient** — wraps Android `NsdManager` + `MulticastLock` with serialized `resolveService()` queue
@@ -28,8 +28,9 @@ A Holo UI (`@android:style/Theme.Holo`) Android remote control client for the `y
 | :--- | :--- | :--- |
 | `pref_use_mdns` | `true` | Enable automatic mDNS discovery on local Wi-Fi |
 | `pref_service_type` | `_yt-skip._tcp.` | DNS-SD service type advertised by the PC daemon |
+| `pref_service_name` | `""` | Filter mDNS targets by advertised service name (empty = first found) |
 | `pref_manual_host` | `""` | Fallback IP or hostname when mDNS is unavailable |
-| `pref_manual_port` | `8765` | Fallback TCP port for manual connection |
+| `pref_manual_port` | `0` | `0` uses the port advertised by mDNS; `1`–`65535` overrides it or sets the manual port |
 | `pref_timeout_ms` | `3000` | HTTP connect/read timeout in milliseconds (`500`–`15000`) |
 | `pref_haptic_feedback` | `true` | Short vibration pulse when pressing **Skip Ad** |
 | `pref_keep_screen_on` | `false` | Keep the screen awake while the remote UI is open |
