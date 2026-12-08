@@ -68,7 +68,3 @@ adb install app/build/outputs/apk/debug/app-debug.apk
 2. Connect your Android phone to the same Wi-Fi network and launch **YT Ad Skipper**.
 3. Wait for the PC host and `IP:port` to appear in the top status block and ActionBar subtitle (or configure a manual host in **Settings**).
 4. Tap **Skip Ad** whenever an ad is playing on YouTube.
-
-## License
-
-This project is licensed under the CSSM Unlimited License v2.0 (CSSM-ULv2). See the [LICENSE](../LICENSE) file for details.
