@@ -70,9 +70,11 @@ The Holo UI (`@android:style/Theme.Holo`) Android remote application lives in [`
 - Features a minimal Holo remote screen (**Skip Ad**, **Rescan LAN**, **Check Status**), Settings (`PreferenceActivity`), and an About dialog.
 - Builds locally with `cd android && ./gradlew assembleDebug` (and automatically via the `Build Android APK` GitHub Actions workflow).
 
-| mDNS discovery | Skip Ad result | Settings | Ukrainian UI |
-| :---: | :---: | :---: | :---: |
-| ![Searching for the daemon via mDNS](docs/screenshots/android-searching.png) | ![Skip Ad result from the daemon](docs/screenshots/android-skip-result.png) | ![Settings screen](docs/screenshots/android-settings.png) | ![Ukrainian UI](docs/screenshots/android-ukrainian.png) |
+| mDNS discovery | Skip Ad result |
+| :---: | :---: |
+| ![Searching for the daemon via mDNS](docs/screenshots/android-searching.png) | ![Skip Ad result from the daemon](docs/screenshots/android-skip-result.png) |
+| **Settings** | **Ukrainian UI** |
+| ![Settings screen](docs/screenshots/android-settings.png) | ![Ukrainian UI](docs/screenshots/android-ukrainian.png) |
 
 ## Fedora / Wayland Notes
 
