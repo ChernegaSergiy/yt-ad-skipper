@@ -10,10 +10,11 @@ import org.json.JSONObject;
 
 import java.io.BufferedReader;
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.InputStreamReader;
-import java.net.HttpURLConnection;
-import java.net.URL;
+import java.io.OutputStream;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -102,19 +103,10 @@ public class SkipperApiClient {
     }
 
     private static SkipResult executeSkip(DiscoveredHost target, int timeoutMs) {
-        HttpURLConnection conn = null;
         try {
-            URL url = new URL("http", target.host, target.port, target.skipPath);
-            conn = (HttpURLConnection) url.openConnection();
-            conn.setRequestMethod("POST");
-            conn.setConnectTimeout(timeoutMs);
-            conn.setReadTimeout(timeoutMs);
-            conn.setDoOutput(true);
-            conn.setFixedLengthStreamingMode(0);
-            conn.connect();
-
-            int code = conn.getResponseCode();
-            String body = readStream(code >= 400 ? conn.getErrorStream() : conn.getInputStream());
+            HttpResponse response = request(target, "POST", target.skipPath, timeoutMs);
+            int code = response.code;
+            String body = response.body;
             JSONObject json = body.isEmpty() ? new JSONObject() : new JSONObject(body);
 
             boolean ok = json.optBoolean("ok", code >= 200 && code < 300);
@@ -133,25 +125,14 @@ public class SkipperApiClient {
             return new SkipResult(code, ok, dryRun, template, confidence, reason, error);
         } catch (Exception e) {
             return new SkipResult(0, false, false, "", 0.0, "", formatError(e));
-        } finally {
-            if (conn != null) {
-                conn.disconnect();
-            }
         }
     }
 
     private static StatusResult executeStatus(DiscoveredHost target, int timeoutMs) {
-        HttpURLConnection conn = null;
         try {
-            URL url = new URL("http", target.host, target.port, "/status");
-            conn = (HttpURLConnection) url.openConnection();
-            conn.setRequestMethod("GET");
-            conn.setConnectTimeout(timeoutMs);
-            conn.setReadTimeout(timeoutMs);
-            conn.connect();
-
-            int code = conn.getResponseCode();
-            String body = readStream(code >= 400 ? conn.getErrorStream() : conn.getInputStream());
+            HttpResponse response = request(target, "GET", "/status", timeoutMs);
+            int code = response.code;
+            String body = response.body;
             if (code < 200 || code >= 300) {
                 return new StatusResult(false, "", "", false, 0, "HTTP " + code);
             }
@@ -173,25 +154,68 @@ public class SkipperApiClient {
             return new StatusResult(true, version, tmplBuilder.toString(), dryRun, skipCount, "");
         } catch (Exception e) {
             return new StatusResult(false, "", "", false, 0, formatError(e));
-        } finally {
-            if (conn != null) {
-                conn.disconnect();
-            }
         }
     }
 
-    private static String readStream(InputStream stream) throws IOException {
-        if (stream == null) {
-            return "";
+    private static final class HttpResponse {
+        final int code;
+        final String body;
+
+        HttpResponse(int code, String body) {
+            this.code = code;
+            this.body = body;
         }
-        StringBuilder sb = new StringBuilder();
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
-            String line;
-            while ((line = reader.readLine()) != null) {
-                sb.append(line);
+    }
+
+    /**
+     * Sends a bodyless HTTP/1.1 request over a plain socket to the resolved {@link InetAddress},
+     * so link-local IPv6 addresses with a zone (fe80::...%wlan0) work, unlike URL-based clients.
+     */
+    private static HttpResponse request(DiscoveredHost target, String method, String path, int timeoutMs)
+        throws IOException {
+        InetAddress address = target.address != null ? target.address : InetAddress.getByName(target.host);
+        String hostHeader = target.host;
+        int zone = hostHeader.indexOf('%');
+        if (zone >= 0) {
+            hostHeader = hostHeader.substring(0, zone);
+        }
+        if (hostHeader.indexOf(':') >= 0) {
+            hostHeader = "[" + hostHeader + "]";
+        }
+
+        try (Socket socket = new Socket()) {
+            socket.connect(new InetSocketAddress(address, target.port), timeoutMs);
+            socket.setSoTimeout(timeoutMs);
+
+            String request = method + " " + path + " HTTP/1.1\r\n"
+                + "Host: " + hostHeader + ":" + target.port + "\r\n"
+                + "Content-Length: 0\r\n"
+                + "Connection: close\r\n"
+                + "\r\n";
+            OutputStream out = socket.getOutputStream();
+            out.write(request.getBytes(StandardCharsets.US_ASCII));
+            out.flush();
+
+            BufferedReader reader = new BufferedReader(
+                new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8)
+            );
+            String statusLine = reader.readLine();
+            String[] parts = statusLine != null ? statusLine.split(" ", 3) : new String[0];
+            if (parts.length < 2 || !parts[0].startsWith("HTTP/")) {
+                throw new IOException("Malformed HTTP response: " + statusLine);
             }
+            int code = Integer.parseInt(parts[1]);
+
+            String line;
+            while ((line = reader.readLine()) != null && !line.isEmpty()) {
+                // Skip headers; the daemon closes the connection after the body.
+            }
+            StringBuilder body = new StringBuilder();
+            while ((line = reader.readLine()) != null) {
+                body.append(line);
+            }
+            return new HttpResponse(code, body.toString());
         }
-        return sb.toString();
     }
 
     private static String formatError(Exception e) {
