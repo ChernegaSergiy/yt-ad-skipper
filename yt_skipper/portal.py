@@ -60,8 +60,12 @@ def scale_coordinates(
     )
 
 
-def is_portal_available() -> bool:
-    """Return True if PyGObject, GStreamer pipewiresrc, and Desktop Portal are reachable."""
+def is_portal_available(interface: str = SCREENCAST_IFACE) -> bool:
+    """Return True if PyGObject, GStreamer pipewiresrc, and the Desktop Portal `interface` are reachable.
+
+    The portal frontend exports only interfaces that its backend implements, so this rejects
+    e.g. RemoteDesktop on xdg-desktop-portal-wlr, which provides ScreenCast only.
+    """
     try:
         import gi
 
@@ -86,7 +90,21 @@ def is_portal_available() -> bool:
             1000,
             None,
         )
-        return bool(res.unpack()[0])
+        if not res.unpack()[0]:
+            return False
+
+        conn.call_sync(
+            PORTAL_BUS_NAME,
+            PORTAL_OBJECT_PATH,
+            "org.freedesktop.DBus.Properties",
+            "Get",
+            GLib.Variant("(ss)", (interface, "version")),
+            GLib.VariantType("(v)"),
+            Gio.DBusCallFlags.NONE,
+            1000,
+            None,
+        )
+        return True
     except Exception:
         return False
 
