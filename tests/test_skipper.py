@@ -375,6 +375,15 @@ class WaylandPortalHelpersTests(unittest.TestCase):
         self.assertEqual(capturer.active_backend, "portal")
         self.assertEqual(clicker.active_backend, "ydotool")
 
+    def test_auto_capture_skips_grim_on_gnome(self) -> None:
+        tools = {"grim": "/usr/bin/grim", "gdbus": "/usr/bin/gdbus"}
+        for desktop, expected in (("ubuntu:GNOME", "gnome-dbus"), ("sway", "grim")):
+            env = {"XDG_SESSION_TYPE": "wayland", "XDG_CURRENT_DESKTOP": desktop}
+            with self.subTest(desktop=desktop), mock.patch.dict(os.environ, env), mock.patch(
+                "yt_skipper.capture.is_portal_available", lambda interface=SCREENCAST_IFACE: False
+            ), mock.patch("shutil.which", tools.get):
+                self.assertEqual(ScreenCapturer(backend="auto").active_backend, expected)
+
 
 if __name__ == "__main__":
     unittest.main()
