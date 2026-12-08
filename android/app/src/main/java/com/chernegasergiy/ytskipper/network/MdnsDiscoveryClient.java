@@ -164,6 +164,7 @@ public class MdnsDiscoveryClient {
                                 DiscoveredHost item = new DiscoveredHost(
                                     serviceInfo.getServiceName(),
                                     hostIp,
+                                    hostAddr,
                                     port,
                                     path,
                                     false
