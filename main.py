@@ -14,6 +14,7 @@ from yt_skipper.capture import ScreenCapturer
 from yt_skipper.clicker import MouseClicker
 from yt_skipper.detector import SkipButtonDetector
 from yt_skipper.mdns import MDNSAdvertiser
+from yt_skipper.portal import WaylandPortalSession
 from yt_skipper.server import SkipperController, create_server
 
 
@@ -83,59 +84,79 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     detector = SkipButtonDetector(templates_dir=args.templates, threshold=args.threshold)
-    capturer = ScreenCapturer(
-        backend="file" if args.once_image else args.capture_backend,
-        image_path=args.once_image,
-    )
-    clicker = MouseClicker(backend=args.click_backend, dry_run=args.dry_run)
 
     if args.once_image is not None:
+        capturer = ScreenCapturer(backend="file", image_path=args.once_image)
+        clicker = MouseClicker(backend=args.click_backend, dry_run=args.dry_run)
         controller = SkipperController(detector=detector, capturer=capturer, clicker=clicker)
         status_code, payload = controller.trigger_skip()
         print(json.dumps(payload, ensure_ascii=False, indent=2))
         return 0 if status_code == 200 else 1
 
-    controller = SkipperController(
-        detector=detector,
-        capturer=capturer,
-        clicker=clicker,
-    )
-    server = create_server(args.host, args.port, controller=controller)
-    mdns = MDNSAdvertiser(
-        service_name=args.name,
-        port=server.server_port,
-        backend=args.mdns_backend,
-    )
-    controller.mdns = mdns
-
-    stop_event = threading.Event()
-
-    def _request_shutdown(*_args: object) -> None:
-        if not stop_event.is_set():
-            stop_event.set()
-            threading.Thread(target=server.shutdown, daemon=True).start()
-
-    signal.signal(signal.SIGINT, _request_shutdown)
-    signal.signal(signal.SIGTERM, _request_shutdown)
-
-    mdns.start()
-    print(
-        json.dumps(
-            {
-                "listening": f"http://{args.host}:{server.server_port}",
-                "status": controller.status(),
-            },
-            ensure_ascii=False,
-            indent=2,
-        ),
-        flush=True,
-    )
+    capturer = ScreenCapturer(backend=args.capture_backend)
+    clicker = MouseClicker(backend=args.click_backend, dry_run=args.dry_run)
+    portal_session = None
 
     try:
-        server.serve_forever()
+        if "portal" in (capturer.active_backend, clicker.active_backend):
+            portal_session = WaylandPortalSession(
+                enable_input=(clicker.active_backend == "portal")
+            )
+            if capturer.active_backend == "portal":
+                capturer = ScreenCapturer(backend="portal", portal_session=portal_session)
+            if clicker.active_backend == "portal":
+                clicker = MouseClicker(
+                    backend="portal",
+                    dry_run=args.dry_run,
+                    portal_session=portal_session,
+                )
+            portal_session.start()
+
+        controller = SkipperController(
+            detector=detector,
+            capturer=capturer,
+            clicker=clicker,
+        )
+        server = create_server(args.host, args.port, controller=controller)
+        mdns = MDNSAdvertiser(
+            service_name=args.name,
+            port=server.server_port,
+            backend=args.mdns_backend,
+        )
+        controller.mdns = mdns
+
+        stop_event = threading.Event()
+
+        def _request_shutdown(*_args: object) -> None:
+            if not stop_event.is_set():
+                stop_event.set()
+                threading.Thread(target=server.shutdown, daemon=True).start()
+
+        signal.signal(signal.SIGINT, _request_shutdown)
+        signal.signal(signal.SIGTERM, _request_shutdown)
+
+        mdns.start()
+        print(
+            json.dumps(
+                {
+                    "listening": f"http://{args.host}:{server.server_port}",
+                    "status": controller.status(),
+                },
+                ensure_ascii=False,
+                indent=2,
+            ),
+            flush=True,
+        )
+
+        try:
+            server.serve_forever()
+        finally:
+            mdns.stop()
+            server.server_close()
     finally:
-        mdns.stop()
-        server.server_close()
+        capturer.close()
+        if portal_session is not None:
+            portal_session.close()
 
     return 0
 
