@@ -8,7 +8,7 @@ import subprocess
 from typing import Any
 
 from yt_skipper.capture import detect_session_type
-from yt_skipper.portal import is_portal_available
+from yt_skipper.portal import REMOTEDESKTOP_IFACE, is_portal_available
 
 
 def _has_module(name: str) -> bool:
@@ -49,7 +49,7 @@ class MouseClicker:
 
         session = detect_session_type()
         if session == "wayland":
-            if portal_session is not None or is_portal_available():
+            if portal_session is not None or is_portal_available(REMOTEDESKTOP_IFACE):
                 return "portal"
             if shutil.which("ydotool"):
                 return "ydotool"
